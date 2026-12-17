@@ -1,0 +1,55 @@
+{% extends "base.html" %}
+{% block main %}
+  <div class="heading">
+    <h1>Image evidence triage</h1>
+    <p>Screen a still image, inspect the findings, and record a reviewer decision.</p>
+  </div>
+  <div class="intake-grid">
+    <section class="panel upload-panel" aria-labelledby="upload-heading">
+      <h2 id="upload-heading">New evidence scan</h2>
+      <form action="{{ url_for('scan') }}" method="post" enctype="multipart/form-data" data-scan-form>
+        <input type="hidden" name="form_token" value="{{ form_token }}">
+        <label class="dropzone" for="image">
+          <span class="upload-icon" aria-hidden="true">↑</span>
+          <span class="choose" data-filename>Choose a still image</span>
+          <span class="muted">JPEG, PNG or WebP · Up to 20 MB</span>
+          <input type="file" id="image" name="image" accept="image/jpeg,image/png,image/webp" required>
+        </label>
+        <div class="panel-actions">
+          <button class="button primary" type="submit">Run screening <span aria-hidden="true">→</span></button>
+          <span class="muted" data-scan-status role="status">Analysis runs on this device.</span>
+        </div>
+      </form>
+    </section>
+    <section class="panel steps-panel" aria-labelledby="steps-heading">
+      <h2 id="steps-heading">Review workflow</h2>
+      <ol class="steps">
+        <li><b>Intake</b><span>Preserve the original and record its SHA-256 and EXIF.</span></li>
+        <li><b>Screen</b><span>Compare model scores and inspect image diagnostics.</span></li>
+        <li><b>Review</b><span>Save a decision and export the evidence report.</span></li>
+      </ol>
+    </section>
+  </div>
+  <section class="panel recent" aria-labelledby="recent-heading">
+    <h2 id="recent-heading">Recent scans</h2>
+    {% if recent %}
+      <div class="table-scroll">
+        <table>
+          <thead><tr><th scope="col">Evidence</th><th scope="col">Screening outcome</th><th scope="col">Review</th></tr></thead>
+          <tbody>
+            {% for scan in recent %}
+              {% set outcome = scan.analysis.outcome %}
+              <tr>
+                <th scope="row"><a href="{{ url_for('review', scan_id=scan.id) }}">{{ scan.analysis.filename }}</a></th>
+                <td><span class="outcome {{ 'clear' if outcome == 'No strong signal' else 'flag' if outcome == 'Flag for review' else 'uncertain' }}">{{ outcome }}</span></td>
+                <td>{{ 'Saved' if scan.reviewed else 'Pending' }}</td>
+              </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    {% else %}
+      <p class="muted empty">Scans you run will appear here.</p>
+    {% endif %}
+  </section>
+{% endblock %}

@@ -6,6 +6,7 @@ from threading import Lock
 from time import perf_counter
 import logging
 import math
+import os
 import warnings
 
 import numpy as np
@@ -176,6 +177,7 @@ class ModelEngine:
         self.directory = Path(directory)
         self.loaded = {}
         self.lock = Lock()
+        self.cpu_threads = min(4, os.cpu_count() or 1)
 
     def score(self, model_id, views):
         import torch
@@ -183,6 +185,7 @@ class ModelEngine:
 
         with self.lock:
             if model_id not in self.loaded:
+                torch.set_num_threads(self.cpu_threads)
                 local = self.directory / model_id.split("/")[-1]
                 processor = AutoImageProcessor.from_pretrained(local, local_files_only=True, use_fast=False)
                 model = AutoModelForImageClassification.from_pretrained(

@@ -23,8 +23,7 @@ SCHEMA = """
 CREATE TABLE IF NOT EXISTS scans (
     id TEXT PRIMARY KEY,
     analysis TEXT NOT NULL,
-    original BLOB NOT NULL,
-    review TEXT
+    original BLOB NOT NULL
 );
 CREATE TABLE IF NOT EXISTS previews (
     scan_id TEXT NOT NULL REFERENCES scans(id),
@@ -32,6 +31,12 @@ CREATE TABLE IF NOT EXISTS previews (
     png BLOB NOT NULL,
     PRIMARY KEY (scan_id, name)
 );
+CREATE TABLE IF NOT EXISTS reviews (
+    id INTEGER PRIMARY KEY,
+    scan_id TEXT NOT NULL REFERENCES scans(id),
+    record TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS reviews_by_scan ON reviews (scan_id, id);
 """
 
 
@@ -97,8 +102,10 @@ def create_app(directory=None, engine=None):
 
     def show_intake(error=None):
         with closing(connect()) as db:
-            scans = db.execute("SELECT id, analysis, review IS NOT NULL AS reviewed "
-                               "FROM scans ORDER BY rowid DESC LIMIT 12").fetchall()
+            scans = db.execute(
+                "SELECT id, analysis, EXISTS(SELECT 1 FROM reviews WHERE scan_id = scans.id) AS reviewed "
+                "FROM scans ORDER BY rowid DESC LIMIT 12"
+            ).fetchall()
         recent = [
             {"id": scan["id"], "analysis": json.loads(scan["analysis"]), "reviewed": scan["reviewed"]}
             for scan in scans
@@ -107,11 +114,13 @@ def create_app(directory=None, engine=None):
 
     def get_report(scan_id):
         with closing(connect()) as db:
-            scan = db.execute("SELECT analysis, review FROM scans WHERE id = ?", (scan_id,)).fetchone()
-        if scan is None:
-            abort(404)
+            scan = db.execute("SELECT analysis FROM scans WHERE id = ?", (scan_id,)).fetchone()
+            if scan is None:
+                abort(404)
+            reviews = db.execute("SELECT record FROM reviews WHERE scan_id = ? ORDER BY id", (scan_id,))
+            history = [json.loads(row["record"]) for row in reviews]
         return {"schema_version": 1, **json.loads(scan["analysis"]),
-                "review": json.loads(scan["review"]) if scan["review"] else None}
+                "review": history[-1] if history else None, "review_history": history}
 
     @app.get("/")
     def intake():
@@ -155,9 +164,13 @@ def create_app(directory=None, engine=None):
                 form_decision=decision, form_notes=notes[:2000],
                 error="Choose a decision and enter a rationale of up to 2,000 characters.",
             ), 400
-        record = {"decision": decision, "notes": notes, "saved_at": now()}
+        saved_at = now()
+        received_at = datetime.fromisoformat(report["received_at"])
+        review_seconds = (datetime.fromisoformat(saved_at) - received_at).total_seconds()
+        record = {"decision": decision, "notes": notes, "saved_at": saved_at,
+                  "seconds_since_intake": max(0, review_seconds)}
         with closing(connect()) as db, db:
-            db.execute("UPDATE scans SET review = ? WHERE id = ?", (json.dumps(record), scan_id))
+            db.execute("INSERT INTO reviews (scan_id, record) VALUES (?, ?)", (scan_id, json.dumps(record)))
         flash("Reviewer decision saved.", "success")
         return redirect(url_for("review", scan_id=scan_id, _anchor="analyst-review"), code=303)
 

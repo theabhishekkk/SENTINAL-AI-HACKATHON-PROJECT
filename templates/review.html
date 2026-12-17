@@ -1,0 +1,118 @@
+{% extends "base.html" %}
+{% block title %}Review {{ report.filename }} · Sentinel Vision{% endblock %}
+{% block main %}
+  <div class="review-head">
+    <div class="heading">
+      <a class="back" href="{{ url_for('intake') }}">← All scans</a>
+      <h1>{{ report.filename }}</h1>
+      <p class="mono">{{ report.evidence_id }}</p>
+    </div>
+    <a class="button secondary" href="{{ url_for('export_report', scan_id=report.evidence_id) }}">Download JSON</a>
+  </div>
+
+  {% set tone = 'clear' if report.outcome == 'No strong signal' else 'flag' if report.outcome == 'Flag for review' else 'uncertain' %}
+  <section class="panel outcome-panel {{ tone }}" aria-labelledby="outcome-heading">
+    <div>
+      <p class="tag">Screening outcome</p>
+      <h2 id="outcome-heading">{{ report.outcome }}</h2>
+      <p>{{ report.reason }}</p>
+    </div>
+    <div class="outcome-meta">
+      {% if report.score is not none %}
+        <span>Combined screening score</span>
+        <strong>{{ '%.1f' | format(report.score * 100) }} / 100</strong>
+      {% endif %}
+      <span>{{ '%.2f' | format(report.elapsed_seconds) }} s total scan time</span>
+    </div>
+  </section>
+
+  <div class="review-grid">
+    <div class="review-main">
+      <section class="panel diagnostics-panel" aria-labelledby="diagnostics-heading">
+        <h2 id="diagnostics-heading">Image diagnostics</h2>
+        <div class="image-grid">
+          {% for name, label in views.items() %}
+            {% set preview_url = url_for('preview', scan_id=report.evidence_id, name=name) %}
+            <figure>
+              <a href="{{ preview_url }}" aria-label="Open {{ label }}">
+                <img src="{{ preview_url }}" alt="{{ label }} for {{ report.filename }}">
+              </a>
+              <figcaption>{{ label }}</figcaption>
+            </figure>
+          {% endfor %}
+        </div>
+        <p class="muted diagnostic-note">Compression and blur patterns can reflect ordinary image processing. {{ report.face_status or '' }}</p>
+      </section>
+
+      <section class="panel" aria-labelledby="model-heading">
+        <h2 id="model-heading">Model signals</h2>
+        <div class="table-scroll">
+          <table>
+            <thead><tr><th scope="col">Model</th><th scope="col">Full</th><th scope="col">Face</th><th scope="col">Mirror</th><th scope="col">Weighted</th><th scope="col">Vote</th></tr></thead>
+            <tbody>
+              {% for model in report.models %}
+                <tr>
+                  <th scope="row">{{ model.model.rsplit('/', 1)[-1] }}{% if model.device %}<small>{{ model.device | upper }} · {{ '%.2f' | format(model.seconds) }} s</small>{% endif %}</th>
+                  {% if model.score is none %}
+                    <td colspan="5" class="muted">{{ model.status }}</td>
+                  {% else %}
+                    {% for name in ('Full', 'Face', 'Mirrored') %}
+                      <td>{{ '%.0f%%' | format(model.views[name] * 100) if name in model.views else '—' }}</td>
+                    {% endfor %}
+                    <td>{{ '%.0f%%' | format(model.score * 100) }}</td><td>{{ model.vote }}</td>
+                  {% endif %}
+                </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+        <p class="muted table-note">Scores are screening signals. The analyst records the decision.</p>
+      </section>
+    </div>
+
+    <aside class="review-sidebar">
+      <section class="panel sidebar-panel" id="analyst-review" aria-labelledby="analyst-heading">
+        <h2 id="analyst-heading">Analyst decision</h2>
+        {% if report.review %}<p class="saved">Saved {{ report.review.saved_at }}</p>{% endif %}
+        {% set selected = form_decision if form_decision is defined else report.review.decision if report.review else '' %}
+        <form action="{{ url_for('save_decision', scan_id=report.evidence_id) }}" method="post">
+          <input type="hidden" name="form_token" value="{{ form_token }}">
+          <fieldset>
+            <legend class="sr-only">Choose a decision</legend>
+            {% for decision in decisions %}
+              <label class="decision">
+                <input type="radio" name="decision" value="{{ decision }}" required {% if selected == decision %}checked{% endif %}>
+                <span>{{ decision }}</span>
+              </label>
+            {% endfor %}
+          </fieldset>
+          <label class="note-label" for="notes">Reviewer rationale</label>
+          <textarea id="notes" name="notes" rows="4" maxlength="2000" required>{{ form_notes if form_notes is defined else report.review.notes if report.review else '' }}</textarea>
+          <button class="button primary" type="submit">Save decision</button>
+        </form>
+      </section>
+
+      <section class="panel sidebar-panel" aria-labelledby="evidence-heading">
+        <h2 id="evidence-heading">Evidence details</h2>
+        <dl class="details">
+          <div><dt>Received</dt><dd>{{ report.received_at }}</dd></div>
+          <div><dt>Image size</dt><dd>{{ report.dimensions | join(' × ') }} px</dd></div>
+          <div><dt>Original SHA-256</dt><dd class="mono hash">{{ report.sha256 }}</dd></div>
+          {% if report.exif %}
+            {% for name, value in report.exif.items() %}
+              <div><dt>{{ name }}</dt><dd>{{ value }}</dd></div>
+            {% endfor %}
+          {% else %}
+            <div><dt>EXIF</dt><dd>{{ 'No triage fields found' if report.exif_present else 'None found' }}</dd></div>
+          {% endif %}
+        </dl>
+        {% if report.metadata_flags %}
+          <ul class="flags">
+            {% for flag in report.metadata_flags %}<li>{{ flag }}</li>{% endfor %}
+          </ul>
+        {% endif %}
+        <a class="original-link" href="{{ url_for('original', scan_id=report.evidence_id) }}">Download original</a>
+      </section>
+    </aside>
+  </div>
+{% endblock %}
