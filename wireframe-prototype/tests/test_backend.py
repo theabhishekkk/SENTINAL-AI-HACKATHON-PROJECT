@@ -594,9 +594,14 @@ def test_old_database_gets_title_case_outcomes():
     for e, old in zip(ids, ("No strong signal", "Flag for review")):
         be.conn.execute("INSERT INTO outcomes VALUES (?,?,?,'why',0.5,'weak','2026-12-22T00:00:00+00:00')", (e, cid, old))
     be.log(be.conn, cid, "screening_finished", "Screening finished for EV-001: No strong signal")
+    kept = Path(data) / "sentinel.sqlite3.before-upgrade"
+    assert not kept.exists()
     for _ in range(2):                                                      # safe to run again
         again = Backend(data, StubEngine(0))
         assert [again.outcome_of(e)["outcome"] for e in ids] == ["No Strong Signal", "Flag for Review"]
+    copy = sqlite3.connect(kept)                                          # the older database is kept as it was
+    assert [r[0] for r in copy.execute("SELECT outcome FROM outcomes ORDER BY evidence_id")] == ["No strong signal", "Flag for review"]
+    copy.close()
     assert again.outcome_of(ids[0])["reason"] == "why" and again.evidence(ids[0])["cancel_requested"] == 0
     assert again.conn.execute("SELECT 1 FROM history WHERE detail LIKE '%: No strong signal'").fetchone()
     assert not again.conn.execute("PRAGMA foreign_key_check").fetchall()
@@ -632,6 +637,16 @@ def test_sidebar_steps():
     assert "Reopen case to add evidence" in page and f"/cases/{cid}?reopen=1" in page and "Analyse another image" not in page
     page = c.get(f"/cases/{cid}/review").get_data(as_text=True)
     assert "Face edge looks odd" in page and "Back to case dashboard" in page and "Download PDF" not in page
+
+
+def test_other_websites_cannot_change_a_case():
+    app, be, c, _ = make_app()
+    for headers in ({"Sec-Fetch-Site": "cross-site"}, {"Sec-Fetch-Site": "same-site"}, {"Origin": "https://evil.example"}, {"Origin": "null"}):
+        assert c.post("/api/cases", json={"title": "X"}, headers=headers).status_code == 403, headers
+    assert not be.search("")
+    for headers in ({"Sec-Fetch-Site": "same-origin"}, {"Origin": "http://localhost"}, {}):
+        assert c.post("/api/cases", json={"title": "X"}, headers=headers).status_code == 200, headers
+    assert c.get("/", headers={"Sec-Fetch-Site": "cross-site"}).status_code == 200                 # links still open
 
 
 def test_closed_case_is_read_only():

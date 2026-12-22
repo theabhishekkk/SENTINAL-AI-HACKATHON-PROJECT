@@ -6,6 +6,7 @@ in UTC (ISO 8601) and shown in IST. History, decisions and edges are append-only
 """
 import re
 import sqlite3
+from pathlib import Path
 from datetime import datetime, timezone
 
 SCHEMA = """
@@ -236,8 +237,28 @@ def connect(path):
     return conn
 
 
+def backup_before_upgrade(conn, path):
+    """Copy an older database next to itself before init changes it. Older code can't save outcomes afterwards."""
+    old = conn.execute("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'outcomes'").fetchone()
+    if not old or "No Strong Signal" in old[0]:
+        return None
+    target = Path(f"{path}.before-upgrade")
+    if not target.exists():                      # never replace an earlier copy
+        part = Path(f"{target}.part")
+        part.unlink(missing_ok=True)
+        copy = sqlite3.connect(part)
+        try:
+            conn.backup(copy)
+        finally:
+            copy.close()
+        part.replace(target)
+        print(f"Older database copied to {target} before the upgrade", flush=True)
+    return target
+
+
 def init(path):
     conn = connect(path)
+    backup_before_upgrade(conn, path)
     conn.executescript(SCHEMA)
     if "session" not in {r["name"] for r in conn.execute("PRAGMA table_info(staging)")}:
         conn.execute("ALTER TABLE staging ADD COLUMN session TEXT NOT NULL DEFAULT ''")

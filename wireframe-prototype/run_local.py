@@ -32,4 +32,5 @@ app = create_app(os.environ.get("SENTINEL_DATA", str(HERE / "data")), engine=mak
 if __name__ == "__main__":
     # The open page asks for the status every 3 seconds. Hide those lines so the screening values stay readable.
     logging.getLogger("werkzeug").addFilter(lambda r: not ("GET /api/status " in r.getMessage() and '" 200' in r.getMessage()))
+    app.config["TRUSTED_HOSTS"] = ["127.0.0.1", "localhost"]     # refuse other names pointed at this computer
     app.run(host="127.0.0.1", port=int(os.environ.get("SENTINEL_PORT", "8765")), debug=False, threaded=True)

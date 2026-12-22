@@ -8,6 +8,7 @@ import os
 import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from flask import Flask, Response, abort, jsonify, redirect, render_template, request, send_file, send_from_directory, url_for
 
@@ -42,6 +43,16 @@ def create_app(data_dir, engine=None, start_worker=True):
     app.extensions["sentinel"] = be
     if start_worker:
         be.start_worker()
+
+    @app.before_request
+    def same_site_only():
+        """Another website open in the same browser must not be able to change a case."""
+        if request.method in ("GET", "HEAD", "OPTIONS"):
+            return None
+        site = request.headers.get("Sec-Fetch-Site")
+        origin = request.headers.get("Origin")
+        foreign = site not in ("same-origin", "none") if site else bool(origin) and urlsplit(origin).netloc != request.host
+        return (jsonify(error="This request came from another website, so it was refused."), 403) if foreign else None
 
     # -------------------------------------------------------------- view models for the templates
 
