@@ -43,6 +43,12 @@
       <a class="button" href="{{ url_for('w05', cid=case.id, requested_for=e.id, back=url_for('w02', cid=case.id)) }}">Add evidence for {{ e.id|evid(true) }}</a>
     </div>
   {% endfor %}
+  {% if run and run.state in ('running', 'queued', 'paused', 'waiting') %}
+    <div class="panel needs-strip">
+      <span>{{ {'running': 'Analysis running', 'queued': 'Analysis queued', 'paused': 'Analysis paused', 'waiting': 'Waiting for the screening models'}[run.state] }}  ·  {{ run.done }} of {{ run.total }} images done{% if run.screening_now %}  ·  {{ run.screening_now }} is being screened{% endif %}</span>
+      <a class="button" href="{{ url_for('w06', cid=case.id) }}">View analysis status  →</a>
+    </div>
+  {% endif %}
   <div class="stat-grid">
     <section class="panel pad stat"><span class="muted">Total evidence</span><strong>{{ case.total }}</strong></section>
     <section class="panel pad stat"><span class="muted">Reviewed</span><strong>{{ case.reviewed }}</strong></section>
@@ -58,8 +64,8 @@
             <tr {% if e.result or e.status == 'failed' %}data-href="{{ url_for('w08', cid=case.id, e=e.id) }}" tabindex="0"{% endif %}>
               <td>{% if mode == "local" and e.image_url %}<img class="mini" src="{{ e.image_url }}" alt="" loading="lazy">{% else %}<span class="mini-ph" title="{{ e.name }}"></span>{% endif %}</td>
               <th class="mono">{{ e.id|evid(case=e.case_id) }}<small>{{ e.name }}{% if e.inherited %} · inherited from {{ e.case_id }}{% endif %}</small></th>
-              <td>{% if e.result %}<span class="outcome {{ outcome_class(e.result.outcome) }}">{{ e.result.outcome }}</span>{% else %}<span class="muted">Waiting for analysis</span>{% endif %}</td>
-              <td>{{ e.decision.value if e.decision else ('Pending' if e.result else '—') }}</td>
+              <td>{% if e.result %}<span class="outcome {{ outcome_class(e.result.outcome) }}">{{ e.result.outcome }}</span>{% elif e.status == 'failed' %}<span class="muted">Screening failed</span>{% elif e.status == 'removed' %}<span class="muted">Not analysed</span>{% else %}<span class="muted">Waiting for analysis</span>{% endif %}</td>
+              <td>{{ e.decision.value if e.decision else ('Pending' if e.result or e.status == 'failed' else '—') }}</td>
               <td>{% if e.result or e.status == 'failed' %}<a href="{{ url_for('w08', cid=case.id, e=e.id) }}">{{ 'View' if e.decision else 'Review' }}</a>{% else %}—{% endif %}</td>
             </tr>
           {% endfor %}
@@ -78,7 +84,7 @@
         <a class="button" href="{{ url_for('w10', cid=case.id) }}#final">Record final decision</a>
         <a class="button" href="{{ url_for('w10', cid=case.id) }}">Generate report</a>
       </div>
-      <p class="muted small">Add evidence is optional.</p>
+      <p class="muted small">{% if case.status == 'Pending Analysis' %}Record final decision can be saved once analysis has finished  ·  Pause, Resume and Cancel analysis are on Analysis status{% else %}Add evidence is optional.{% endif %}</p>
     </section>
   {% endif %}
 {% endif %}

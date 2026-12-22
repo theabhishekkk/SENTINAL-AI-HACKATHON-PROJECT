@@ -123,7 +123,7 @@ def test_intake_registration_queue_outcome_decision_report():
     assert "AI model predictions" in page and f"/evidence/{cid}.EV-00" in page              # W08 with the real image
     assert f"{cid} / EV-001  ·" in page and "Decision on this image" in page                 # shown with its Case ID
     o = be.outcome_of(E1)
-    assert o["outcome"] in ("No strong signal", "Inconclusive", "Flag for review") and o["reason"]
+    assert o["outcome"] in ("No Strong Signal", "Inconclusive", "Flag for Review") and o["reason"]
 
     # P6: Additional evidence requested, the request (which flags the case), and new evidence linked to it.
     r = c.post(f"/api/evidence/{E1}/decision", json={"value": "Additional evidence requested", "note": "Need the original"}).get_json()
@@ -251,7 +251,7 @@ def test_queue_waits_for_the_models():
     e1, e2 = be.confirm(cid, [s1["staging_id"], s2["staging_id"]])[0]
     assert not be.run_next() and be.evidence(e1)["queue_status"] == "queued"                 # nothing starts (BU-12)
     page = c.get(f"/cases/{cid}/analysis?partial=1").get_data(as_text=True)
-    assert "Waiting for the screening models" in page and "Remove from queue" in page and "checks every 30 s" in page
+    assert "Waiting for the screening models" in page and "Cancel analysis" in page and "checks every 30 s" in page
     assert c.get("/api/status").get_json()["text"].startswith("Status: Waiting  ·  Models: not available (the screening models failed the self-test)")
     assert "Last self-test: failed (the screening models)" in c.get("/settings").get_data(as_text=True)
     eng.up, eng.stop_mid_image = True, True
@@ -378,7 +378,7 @@ def test_remove_and_start_again():
     cid = c.post("/api/cases", json={"title": "Queue"}).get_json()["id"]
     s = upload(c, cid, "q.jpg", image_bytes((9, 9, 90)))
     c.post(f"/api/cases/{cid}/confirm", json={"staging_ids": [s["staging_id"]]})
-    c.post(f"/api/cases/{cid}/run/remove")
+    c.post(f"/api/cases/{cid}/run/cancel")
     assert be.status(cid) == "New" and not be.run_next()                                     # back to New, nothing runs
     assert "Start analysis" in c.get(f"/cases/{cid}").get_data(as_text=True)
     c.post(f"/api/cases/{cid}/run/start")
@@ -497,13 +497,155 @@ def test_outcome_engine():
         return {"models": [{"score": s, "weight": w, "vote": (votes or ["Signal" if s >= 0.5 else "Low signal"] * 3)[i]}
                            for i, (s, w) in enumerate(zip(scores, (0.45, 0.35, 0.20)))],
                 "diagnostics": {"signal": signal}, "limitations": [{"text": "no face", "blocking": True}] if blocking else []}
-    assert outcome.decide(obs([0.1, 0.1, 0.1]))[0] == "No strong signal"
+    assert outcome.decide(obs([0.1, 0.1, 0.1]))[0] == "No Strong Signal"
     assert outcome.decide(obs([0.1, 0.1, 0.1]))[3] == "strong"
-    assert outcome.decide(obs([0.9, 0.9, 0.9]))[0] == "Flag for review"
+    assert outcome.decide(obs([0.9, 0.9, 0.9]))[0] == "Flag for Review"
     assert outcome.decide(obs([0.5, 0.5, 0.5]))[0] == "Inconclusive"
     assert outcome.decide(obs([0.9, 0.9, 0.1]))[1].startswith("The classifiers disagree")
     assert outcome.decide(obs([0.1, 0.1, 0.1], blocking=True))[0] == "Inconclusive"
     assert outcome.decide(obs([None, 0.1, 0.1], votes=["x"] * 3))[1] == "A required model could not score this image."
+
+
+class CancelAt(StubEngine):
+    """Cancels its own case when screening reaches one stage, as if the button were pressed then."""
+    def __init__(self, stage):
+        super().__init__(0)
+        self.at, self.be, self.cid = stage, None, None
+
+    def screen(self, original, working_path, progress):
+        def step(stage):
+            progress(stage)
+            if stage == self.at and self.cid:
+                self.be.cancel_analysis(self.cid)
+        return super().screen(original, working_path, step)
+
+
+def staged_case(be, n, start=10):
+    cid = be.create_case("Cancel")
+    ids = [be.stage_file(cid, f"c{i}.jpg", image_bytes((start + i, 9, 9)))["staging_id"] for i in range(n)]
+    return cid, be.confirm(cid, ids)[0]
+
+
+def test_cancel_analysis():
+    """BU-16: waiting images at once, the running one at its next stage, nothing saved, saved results stay."""
+    for stage in ("Metadata", "AI models", "Decision"):                 # Decision: no later stage left to stop at
+        eng = CancelAt(stage)
+        app = create_app(tempfile.mkdtemp(), engine=eng, start_worker=False)
+        be, c = app.extensions["sentinel"], app.test_client()
+        cid, (e1, e2, e3) = staged_case(be, 3)
+        other, (x1,) = staged_case(be, 1, 90)
+        assert be.run_next()                                            # EV-001 has a saved result
+        page = c.get(f"/cases/{cid}/analysis?partial=1").get_data(as_text=True)
+        assert "Cancel analysis" in page and "EV-002 and EV-003 become Not analysed; saved results stay." in page
+        eng.be, eng.cid = be, cid
+        assert be.run_next()
+        eng.cid = None
+        assert [be.evidence(e)["queue_status"] for e in (e1, e2, e3)] == ["screened", "removed", "removed"], stage
+        row = be.evidence(e2)
+        assert row["attempts"] == 0 and not row["cancel_requested"] and not row["failure"] and not row["stage"]
+        assert not be.outcome_of(e2) and not be.observation(e2) and not Path(row["working_path"]).exists()
+        assert be.outcome_of(e1)
+        assert be.run_next() and be.evidence(x1)["queue_status"] == "screened"            # the next case starts
+        page = c.get(f"/cases/{cid}/analysis?partial=1").get_data(as_text=True)
+        assert "Not analysed" in page and "Start analysis" in page and "data-cancel=" not in page
+        assert "Start analysis" in c.get(f"/cases/{cid}").get_data(as_text=True)
+        assert c.post(f"/api/cases/{cid}/run/cancel").status_code == 400                  # nothing left to cancel
+        c.post(f"/api/cases/{cid}/run/start")
+        drain(be)
+        assert be.status(cid) == "Pending Review" and be.outcome_of(e2) and be.outcome_of(e3)
+        said = " ".join(h["detail"] for h in be.conn.execute("SELECT detail FROM history WHERE case_id = ?", (cid,)))
+        assert "Analysis cancelled: 1 waiting image not analysed; EV-002 stops at its next stage" in said
+
+
+def test_cancel_paused_error_and_restart():
+    app, be, c, data = make_app()
+    cid, (e1, e2) = staged_case(be, 2)
+    be.pause(cid)
+    assert c.post(f"/api/cases/{cid}/run/cancel").status_code == 200                      # paused images too
+    assert be.status(cid) == "New" and be.evidence(e2)["queue_status"] == "removed"
+    be.start_analysis(cid)
+    # the app stops before the image does: it comes back Not analysed, not queued
+    be.conn.execute("UPDATE evidence SET queue_status = 'screening', attempts = 1, cancel_requested = 1 WHERE id = ?", (e1,))
+    again = Backend(data, StubEngine(0))
+    assert again.evidence(e1)["queue_status"] == "removed" and again.evidence(e1)["cancel_requested"] == 0
+    assert again.evidence(e2)["queue_status"] == "queued"
+
+    class Breaks(CancelAt):                                                 # an error after the cancel isn't a failure
+        def screen(self, original, working_path, progress):
+            self.be.cancel_analysis(self.cid)
+            raise RuntimeError("stopped")
+    eng = Breaks("")
+    be2 = Backend(tempfile.mkdtemp(), eng)
+    cid, (e1,) = staged_case(be2, 1)
+    eng.be, eng.cid = be2, cid
+    assert be2.run_next() and be2.evidence(e1)["queue_status"] == "removed" and not be2.evidence(e1)["failure"]
+
+
+def test_old_database_gets_title_case_outcomes():
+    """BU-18: saved outcomes are renamed, history keeps its wording, and the rule accepts only the new labels."""
+    app, be, c, data = make_app()
+    cid, ids = staged_case(be, 2)
+    drain(be)
+    be.conn.executescript("""PRAGMA foreign_keys = OFF; DROP TABLE outcomes;
+        CREATE TABLE outcomes (evidence_id TEXT PRIMARY KEY REFERENCES evidence(id), case_id TEXT NOT NULL REFERENCES cases(id),
+          outcome TEXT NOT NULL CHECK (outcome IN ('No strong signal', 'Inconclusive', 'Flag for review')),
+          reason TEXT NOT NULL, combined REAL, strength TEXT, created_at TEXT NOT NULL);
+        ALTER TABLE evidence DROP COLUMN cancel_requested;""")
+    for e, old in zip(ids, ("No strong signal", "Flag for review")):
+        be.conn.execute("INSERT INTO outcomes VALUES (?,?,?,'why',0.5,'weak','2026-12-22T00:00:00+00:00')", (e, cid, old))
+    be.log(be.conn, cid, "screening_finished", "Screening finished for EV-001: No strong signal")
+    for _ in range(2):                                                      # safe to run again
+        again = Backend(data, StubEngine(0))
+        assert [again.outcome_of(e)["outcome"] for e in ids] == ["No Strong Signal", "Flag for Review"]
+    assert again.outcome_of(ids[0])["reason"] == "why" and again.evidence(ids[0])["cancel_requested"] == 0
+    assert again.conn.execute("SELECT 1 FROM history WHERE detail LIKE '%: No strong signal'").fetchone()
+    assert not again.conn.execute("PRAGMA foreign_key_check").fetchall()
+    try:
+        again.conn.execute("UPDATE outcomes SET outcome = 'Flag for review'")
+        raise AssertionError("only the Title Case labels are allowed")
+    except sqlite3.IntegrityError:
+        pass
+
+
+def test_sidebar_steps():
+    """UB-10: greyed-out steps by case status, with the reason; the step you are on is never greyed out."""
+    app, be, c, _ = make_app()
+
+    def off(url):
+        html = c.get(url).get_data(as_text=True)
+        return [int(part[0]) for part in html.split('data-step="')[1:] if 'aria-disabled="true"' in part.split(">")[0]]
+    cid = be.create_case("Steps")
+    assert off(f"/cases/{cid}") == [2, 3, 4, 5] and off(f"/cases/{cid}/analysis") == [3, 4, 5]
+    assert "No images yet: upload evidence first" in c.get(f"/cases/{cid}").get_data(as_text=True)
+    sid = be.stage_file(cid, "a.jpg", image_bytes((5, 5, 5)))["staging_id"]
+    eid = be.confirm(cid, [sid])[0][0]
+    page = c.get(f"/cases/{cid}").get_data(as_text=True)
+    assert off(f"/cases/{cid}") == [3, 4, 5] and "View analysis status" in page and "0 of 1 images done" in page
+    drain(be)
+    assert off(f"/cases/{cid}") == [4]
+    be.decide(eid, "Additional evidence requested")
+    assert off(f"/cases/{cid}") == []
+    be.decide(eid, "Refer for examination", "Face edge looks odd")
+    be.close(cid, "Refer for examination")
+    assert off(f"/cases/{cid}") == [1, 4]
+    page = c.get(f"/cases/{cid}/report").get_data(as_text=True)
+    assert "Reopen case to add evidence" in page and f"/cases/{cid}?reopen=1" in page and "Analyse another image" not in page
+    page = c.get(f"/cases/{cid}/review").get_data(as_text=True)
+    assert "Face edge looks odd" in page and "Back to case dashboard" in page and "Download PDF" not in page
+
+
+def test_closed_case_is_read_only():
+    app, be, c, _ = make_app()
+    cid, (e1,) = staged_case(be, 1)
+    be.cancel_analysis(cid)
+    be.close(cid, "Refer for examination", "first")
+    assert c.post(f"/api/cases/{cid}/close", json={"final_decision": "Refer for examination", "note": "second"}).status_code == 400
+    assert be.case(cid)["final_note"] == "first" and len(be.final_reports(cid)) == 1
+    assert c.post(f"/api/cases/{cid}/notes", json={"notes": "x"}).status_code == 400
+    assert c.post(f"/api/cases/{cid}/run/start").status_code == 400
+    be.delete_case(cid, True, cid)
+    body = {"mode": "continue", "statement": True, "confirm": cid}
+    assert c.post(f"/api/cases/{cid}/reopen", json=body).status_code == 400                 # a deleted case stays deleted
 
 
 if __name__ == "__main__":

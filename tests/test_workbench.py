@@ -51,7 +51,7 @@ def test_plugin_scan_review_and_export(tmp_path):
     assert response.status_code == 303
     page = client.get(response.location)
     assert page.status_code == 200
-    assert "Flag for review" in page.text and "Sentinel AI plugin" in page.text
+    assert "Flag for Review" in page.text and "Sentinel AI plugin" in page.text
     for name in ("original", "ela", "noise", "fft"):
         assert client.get(f"{response.location}/preview/{name}").data.startswith(b"\x89PNG")
     saved = client.post(f"{response.location}/decision",

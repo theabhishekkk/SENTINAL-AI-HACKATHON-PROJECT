@@ -19,7 +19,7 @@
   {% elif run.state == 'done' %}
     {% set meta = 'Analysis started ' ~ (run.start_at|when) ~ '  ·  ' ~ run.total ~ ' images  ·  finished' %}
   {% elif run.state == 'removed' %}
-    {% set meta = run.total ~ ' images  ·  removed from the queue; the evidence and Evidence IDs are kept' %}
+    {% set meta = run.total ~ ' images  ·  not analysed; the evidence and Evidence IDs are kept' %}
   {% else %}
     {% set meta = 'Analysis started ' ~ (run.start_at|when) ~ '  ·  ' ~ run.total ~ ' images' ~ (('  ·  about ' ~ run.minutes_left ~ ' min left') if run.minutes_left else '') %}
   {% endif %}
@@ -27,7 +27,7 @@
     {% if run.just_started %}<span class="created-badge">Analysis started for {{ run.total }} image{{ 's' if run.total != 1 }}</span>{% endif %}
   {% endcall %}
 
-  <section class="panel pad run" data-run-state="{{ run.state }}" data-progress="{{ run.done }} of {{ run.total }}">
+  <section class="panel pad run" data-run-state="{{ run.state }}" data-steps-off="{{ (case.steps_off or {})|tojson|forceescape }}" data-progress="{{ run.done }} of {{ run.total }}">
     {% if run.just_started %}
       <h3 class="list-title">Images being analysed (locked while analysis runs)</h3>
       <div class="id-chips">{% for eid in run.evidence_ids %}<span class="id-chip">{{ eid }}</span>{% endfor %}</div>
@@ -48,9 +48,10 @@
     <div class="run-foot">
       <span class="muted small">{% if run.state == 'paused' %}Paused. Resume puts this case next in line.{% else %}Failures and limitations show here before results open.{% endif %}</span>
       <div class="actions">
-        {% if run.state in ('queued', 'waiting') %}
-          <button type="button" class="button" data-run-action="remove">Remove from queue</button>
-        {% elif run.state == 'paused' %}
+        {% if run.cancel_text %}
+          <button type="button" class="button" data-cancel="{{ run.cancel_text }}">Cancel analysis</button>
+        {% endif %}
+        {% if run.state == 'paused' %}
           <button type="button" class="button primary" data-run-action="resume">Resume analysis</button>
         {% elif run.state == 'removed' %}
           <button type="button" class="button primary" data-run-action="start">Start analysis</button>

@@ -33,12 +33,12 @@ def run_eval(rows: List[Dict[str, str]], label: str, cfg: Optional[EngineConfig]
             g["tech_failures"] += 1
         elif res.outcome == "Inconclusive":
             g["inconclusive"] += 1
-        elif res.outcome == "Flag for review":
+        elif res.outcome == "Flag for Review":
             if gt == "fake":
                 g["correct_flags"] += 1
             else:
                 g["false_alarms"] += 1
-        elif res.outcome == "No strong signal":
+        elif res.outcome == "No Strong Signal":
             if gt == "fake":
                 g["misses"] += 1
             else:

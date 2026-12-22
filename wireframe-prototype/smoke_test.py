@@ -97,7 +97,10 @@ check("W06 just started", *call("GET", f"/cases/{cid}/analysis"), "Images being 
 s2, t2 = call("POST", "/api/cases", {"title": "Queued case"})
 cid2 = json.loads(t2)["id"]
 check("second batch queues", *call("POST", f"/api/cases/{cid2}/confirm", {"files": [{**files[0], "sha256": "dd" * 32}]}), '"queued":true')
-check("W07 queued state", *call("GET", f"/cases/{cid2}/analysis"), "Waiting in the queue", "Remove from queue")
+check("W07 queued state", *call("GET", f"/cases/{cid2}/analysis"), "Waiting in the queue", "Cancel analysis")
+check("cancel (BU-16)", *call("POST", f"/api/cases/{cid2}/run/cancel"), "ok")
+check("W02 offers Start analysis", *call("GET", f"/cases/{cid2}"), "Start analysis", "Nothing analysed yet")
+check("start again", *call("POST", f"/api/cases/{cid2}/run/start"), "ok")
 check("status bar shows waiting", *call("GET", "/api/status"), "1 waiting")
 check("leave dialog: pause", *call("POST", f"/api/cases/{cid}/run/pause"), "ok")
 time.sleep(STAGE * 7 + 1)

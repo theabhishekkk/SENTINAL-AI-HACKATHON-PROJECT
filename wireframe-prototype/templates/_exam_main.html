@@ -23,7 +23,7 @@
     {% for f in x.faces %}<figure>{% if r and r.plots['face_' ~ f.face] %}<img class="tile" src="{{ r.plots['face_' ~ f.face] }}" alt="Face {{ f.face }}">{% endif %}
       <figcaption>Face {{ f.face }}  ·  {{ f.vote }}{% if f.value is not none %}  ·  {{ '%.2f'|format(f.value) }}{% endif %}</figcaption></figure>{% endfor %}
   </div>
-  <p class="muted small">Each face was checked on its own. These values are not part of the main result, but a signal here makes a “No strong signal” photo Inconclusive.</p>
+  <p class="muted small">Each face was checked on its own. These values are not part of the main result, but a signal here makes a “No Strong Signal” photo Inconclusive.</p>
 </section>
 {% endif %}
 

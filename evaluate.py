@@ -13,7 +13,7 @@ from screening import HIGH, LOW, MODEL_SPECS, ModelEngine, screen
 def record(summary, outcome, label, seconds):
     if outcome == "Inconclusive":
         summary["counts"]["inconclusive"] += 1
-    elif outcome == "Flag for review":
+    elif outcome == "Flag for Review":
         summary["counts"]["correct_flags" if label == "positive" else "false_alarms"] += 1
     else:
         summary["counts"]["misses" if label == "positive" else "correct_low_signal"] += 1
@@ -39,8 +39,8 @@ def evaluate(manifest, low, high):
                 missing = [model["model"] for model in report["models"] if model["score"] is None]
                 raise ValueError(f"Model inference failed for {image.name}: {', '.join(missing)}")
             baseline = next(model for model in report["models"] if model["model"] == MODEL_SPECS[0][0])
-            baseline_outcome = ("Flag for review" if baseline["score"] >= high else
-                                "No strong signal" if baseline["score"] <= low else "Inconclusive")
+            baseline_outcome = ("Flag for Review" if baseline["score"] >= high else
+                                "No Strong Signal" if baseline["score"] <= low else "Inconclusive")
             record(configs["ensemble"], report["outcome"], label, report["elapsed_seconds"])
             record(configs["dima806_baseline"], baseline_outcome, label, baseline["seconds"])
             groups[row["group"]] += 1

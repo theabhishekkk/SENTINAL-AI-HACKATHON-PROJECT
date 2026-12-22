@@ -47,7 +47,8 @@
     <section class="panel pad">
       <h2>What next?</h2>
       <div class="stack">
-        <a class="button" href="{{ url_for('w05', cid=case.id, back=url_for('w10', cid=case.id)) }}">Analyse another image (same case)</a>
+        {% if case.closed %}<a class="button" href="{{ url_for('w02', cid=case.id, reopen=1) }}">Reopen case to add evidence</a>
+        {% else %}<a class="button" href="{{ url_for('w05', cid=case.id, back=url_for('w10', cid=case.id)) }}">Analyse another image (same case)</a>{% endif %}
         <a class="button" href="{{ url_for('w02', cid=case.id) }}">Back to case dashboard</a>
         <a class="button" href="{{ url_for('w01', new=1) }}" data-leaves-case>Start a new case</a>
         <a class="button ghost" href="{{ url_for('w01') }}" data-leaves-case>Exit</a>

@@ -43,8 +43,10 @@
         <p class="side-title">Workflow</p>
         <nav class="steps" aria-label="Workflow">
           {% set steps = [('w05', 'Upload'), ('w06', 'Analysis status'), ('w08', 'Review results'), ('w09', 'Decision & notes'), ('w10', 'Reports')] %}
+          {% set off = case.steps_off or {} %}{# UB-10: a step that can't be used yet is greyed out and says why #}
           {% for ep, label in steps %}
-            <a href="{{ url_for(ep, cid=case.id) }}" class="step{% if step == loop.index %} active{% endif %}"{% if step == loop.index %} aria-current="page"{% endif %}>
+            {% set why = off.get(loop.index) if step != loop.index %}
+            <a data-step="{{ loop.index }}" data-href="{{ url_for(ep, cid=case.id) }}" class="step{% if step == loop.index %} active{% endif %}"{% if step == loop.index %} aria-current="page"{% endif %}{% if why %} role="link" aria-disabled="true" title="{{ why }}"{% else %} href="{{ url_for(ep, cid=case.id) }}"{% endif %}>
               <span class="step-n">{{ loop.index }}</span>{{ label }}</a>
           {% endfor %}
         </nav>

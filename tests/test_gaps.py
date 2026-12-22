@@ -175,7 +175,7 @@ def test_a_payment_slip_is_called_a_document():
 def test_checks_do_not_change_the_outcome_and_are_shown(lab):
     backend, client, case, add = lab
     clean, edited = add(case, ("a.jpg", encode(scene(1), quality=92)), ("b.jpg", encode(scene(2), quality=92, xmp=XMP.encode())))
-    assert backend.outcome_of(clean)["outcome"] == backend.outcome_of(edited)["outcome"] == "No strong signal"
+    assert backend.outcome_of(clean)["outcome"] == backend.outcome_of(edited)["outcome"] == "No Strong Signal"
     page = client.get(f"/cases/{case}/review?e={edited}").text
     assert "Evidence for and against" in page and "Adobe Photoshop" in page and "/ 100" not in page
     assert client.get(f"/evidence/{edited}/plot/noise_map").status_code == 200
@@ -185,7 +185,7 @@ def test_values_are_printed_when_screening_ends(lab, capsys):
     _, _, case, add = lab
     add(case, ("photo_\u0939.jpg", encode(scene(), quality=92)), ("small.png", encode(scene(size=(64, 64)), "PNG")))
     text = capsys.readouterr().out
-    for part in (f"SCREENING RESULT  {case} / EV-001", "No strong signal", "mock_0", "0.1000", "JPEG tables", "sharpness",
+    for part in (f"SCREENING RESULT  {case} / EV-001", "No Strong Signal", "mock_0", "0.1000", "JPEG tables", "sharpness",
                  f"SCREENING FAILED  {case} / EV-002"):
         assert part in text
 

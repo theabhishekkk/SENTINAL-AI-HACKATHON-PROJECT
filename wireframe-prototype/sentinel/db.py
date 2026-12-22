@@ -77,7 +77,8 @@ CREATE TABLE IF NOT EXISTS evidence (
   failure         TEXT,
   attempts        INTEGER NOT NULL DEFAULT 0,
   engine          TEXT,
-  engine_settings TEXT                            -- model settings each image was screened with
+  engine_settings TEXT,                           -- model settings each image was screened with
+  cancel_requested INTEGER NOT NULL DEFAULT 0     -- BU-16: Cancel analysis was asked while this image is being screened
 );
 CREATE INDEX IF NOT EXISTS evidence_by_case ON evidence (case_id, seq);
 CREATE INDEX IF NOT EXISTS evidence_queue ON evidence (queue_status, queue_rank);
@@ -101,7 +102,7 @@ CREATE TABLE IF NOT EXISTS plots (
 CREATE TABLE IF NOT EXISTS outcomes (
   evidence_id TEXT PRIMARY KEY REFERENCES evidence(id),
   case_id     TEXT NOT NULL REFERENCES cases(id),
-  outcome     TEXT NOT NULL CHECK (outcome IN ('No strong signal', 'Inconclusive', 'Flag for review')),
+  outcome     TEXT NOT NULL CHECK (outcome IN ('No Strong Signal', 'Inconclusive', 'Flag for Review')),
   reason      TEXT NOT NULL,
   combined    REAL,
   strength    TEXT,
@@ -242,6 +243,16 @@ def init(path):
         conn.execute("ALTER TABLE staging ADD COLUMN session TEXT NOT NULL DEFAULT ''")
     if "failed_stage" not in {r["name"] for r in conn.execute("PRAGMA table_info(evidence)")}:
         conn.execute("ALTER TABLE evidence ADD COLUMN failed_stage TEXT")      # Q8: where screening failed
+    if "cancel_requested" not in {r["name"] for r in conn.execute("PRAGMA table_info(evidence)")}:
+        conn.execute("ALTER TABLE evidence ADD COLUMN cancel_requested INTEGER NOT NULL DEFAULT 0")   # BU-16
+    outcomes_sql = conn.execute("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'outcomes'").fetchone()[0]
+    if "No Strong Signal" not in outcomes_sql:   # BU-18 (Q19): Title Case outcomes; saved rows are renamed, history is not
+        create = re.search(r"CREATE TABLE IF NOT EXISTS outcomes \(.*?\n\);", SCHEMA, re.S).group(0)
+        conn.executescript("BEGIN IMMEDIATE;\n" + create.replace("IF NOT EXISTS outcomes (", "outcomes_new (") + "\n"
+                           "INSERT INTO outcomes_new SELECT evidence_id, case_id, CASE lower(outcome) "
+                           "WHEN 'no strong signal' THEN 'No Strong Signal' WHEN 'flag for review' THEN 'Flag for Review' "
+                           "ELSE outcome END, reason, combined, strength, created_at FROM outcomes;\n"
+                           "DROP TABLE outcomes;\nALTER TABLE outcomes_new RENAME TO outcomes;\nCOMMIT;")
     edges_sql = conn.execute("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'edges'").fetchone()[0]
     if "near_copy" not in edges_sql:          # BE-15: the case pass saves new link kinds; rebuild to widen the CHECK
         create = re.search(r"CREATE TABLE IF NOT EXISTS edges \(.*?\n\);", SCHEMA, re.S).group(0)

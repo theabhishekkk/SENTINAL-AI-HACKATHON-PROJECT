@@ -98,9 +98,9 @@ def fake_screen(sha256):
     if spread > 0.30:
         outcome, why = "Inconclusive", "The three models disagree too much to give a signal."
     elif fused >= 0.75:
-        outcome, why = "Flag for review", "Most signals point to possible manipulation."
+        outcome, why = "Flag for Review", "Most signals point to possible manipulation."
     elif fused < 0.40:
-        outcome, why = "No strong signal", "No model or check found a strong sign of manipulation."
+        outcome, why = "No Strong Signal", "No model or check found a strong sign of manipulation."
     else:
         outcome, why = "Inconclusive", "The signals sit between the two cutoffs."
     exif = ["No EXIF data (common after messaging apps)", "Software tag: edited with an image editor",
@@ -167,6 +167,12 @@ def case_runs(st, cid):
                   key=lambda r: r["queued_at"], reverse=True)
 
 
+def cancelled_run(st, cid):
+    """The newest cancelled run with images that were not analysed; Start analysis queues it again."""
+    return next((r for r in reversed(list(st["runs"].values())) if r["case_id"] == cid and r["state"] == "removed"
+                 and any(not st["evidence"][e]["analysed_at"] for e in r["evidence_ids"])), None)
+
+
 def active_case_run(st, cid):
     return next((r for r in case_runs(st, cid) if r["state"] in ("queued", "running", "paused")), None)
 
@@ -230,6 +236,8 @@ def run_view(st, r, now=None):
             "evidence_ids": r["evidence_ids"], "queued_at": r["queued_at"], "start_at": r.get("start_at"),
             "paused_at": r.get("paused_at"), "paused_after": r.get("paused_after"), "minutes_left": left,
             "just_started": r["state"] == "running" and done == 0,
+            "cancel_text": (f"{done} of {n} images done. The images not finished become Not analysed and nothing from them is "
+                            "saved; saved results stay.") if r["state"] in ("queued", "running", "paused") else None,
             "label": {"queued": "Queued", "running": "Analysing", "paused": "Paused", "done": "Finished"}[r["state"]]}
 
 
@@ -274,7 +282,17 @@ def case_view(st, c):
         "runs": case_runs(st, c["id"]), "active_run": r, "awaiting": bool(c.get("awaiting")),
         "decided_by": "Demo Investigator" if c.get("closed") else None,
         "undecided": [e for e in evs if not e["decision"] or e["decision"]["value"] == NEEDS_MORE],
+        "steps_off": steps_off(c["closed"], own, any(e["analysed_at"] for e in evs),
+                               any(e["decision"] and e["decision"]["value"] == NEEDS_MORE for e in evs)),
     }
+
+
+def steps_off(closed, has_images, any_analysed, needs_more):
+    """UB-10 (decided 23 Dec): the Workflow steps that can't be used yet, and why. Same rules as sentinel/web.py."""
+    rules = ((1, closed, "Closed case: reopen it from the case dashboard"), (2, not has_images, "No images yet: upload evidence first"),
+             (3, not any_analysed, "Nothing analysed yet"), (4, not needs_more, "No evidence requested"),
+             (5, not any_analysed, "Nothing analysed yet"))
+    return {n: why for n, off, why in rules if off}
 
 
 def chip_class(label):
@@ -284,7 +302,7 @@ def chip_class(label):
 
 
 def outcome_class(outcome):
-    return {"No strong signal": "clear", "Flag for review": "flag", "Inconclusive": "uncertain"}.get(outcome, "")
+    return {"No Strong Signal": "clear", "Flag for Review": "flag", "Inconclusive": "uncertain"}.get(outcome, "")
 
 
 @app.template_filter("when")
@@ -399,7 +417,7 @@ def w02(cid):
     screen = "W04" if not c["total"] and not c["inherited"] else ("W02a" if request.args.get("reopen") and c["closed"] else
                                                                  "W02b" if request.args.get("delete") and c["closed"] else "W02")
     c["children"] = [k for k in c.get("children", []) if not g.state["cases"][k].get("deleted_at")]
-    return render_template("w02.html", screen=screen, case=c, created=request.args.get("created") == "1",
+    return render_template("w02.html", screen=screen, case=c, can_start=bool(not c["closed"] and cancelled_run(g.state, c["id"])), created=request.args.get("created") == "1",
                            reopen=screen == "W02a", delete=screen == "W02b",
                            show_history=request.args.get("history") == "1", step=None)
 
@@ -637,9 +655,14 @@ def api_run_action(cid, action):
     elif r and action == "resume" and r["state"] == "paused":
         r["state"], r["queue_key"], r["queued_at"] = "queued", [0, now], now
         touch(c, "Analysis resumed: next in line", now)
-    elif r and action == "remove" and r["state"] == "queued":
+    elif r and action == "cancel":                       # BU-16; r is queued, running or paused here
         r["state"] = "removed"
-        touch(c, "Removed from the queue. Evidence and Evidence IDs kept", now)
+        touch(c, "Analysis cancelled. Evidence and Evidence IDs kept", now)
+    elif action == "start" and not r and cancelled_run(st, c["id"]):
+        r = cancelled_run(st, c["id"])
+        r["state"], r["queue_key"], r["queued_at"], r["pause_at"] = "queued", [1, now], now, None
+        r["base"] = sum(1 for e in r["evidence_ids"] if st["evidence"][e]["analysed_at"])
+        touch(c, "Analysis queued again", now)
     elif action == "keep" and r:
         touch(c, "Left the case; analysis kept running in the background", now)
     else:

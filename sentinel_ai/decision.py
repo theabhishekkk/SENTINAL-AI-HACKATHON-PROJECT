@@ -23,7 +23,7 @@ def evaluate_forensic_integrity(
       1. Technical completeness check (hard stop on required/widespread failure)
       2. Image suitability check (missing face / severe quality degradation -> Inconclusive)
       3. Model disagreement check (spread >= threshold -> Inconclusive)
-      4. Weighted fusion + cutoffs (No strong signal / Inconclusive / Flag for review)
+      4. Weighted fusion + cutoffs (No Strong Signal / Inconclusive / Flag for Review)
 
     Never claims verified authenticity or derives misleading confidence percentages.
     """
@@ -130,7 +130,7 @@ def evaluate_forensic_integrity(
         return DecisionResult(
             status="COMPLETED",
             retryable=False,
-            outcome="Flag for review",
+            outcome="Flag for Review",
             screening_score=screening_score,
             ai_ensemble_score=round(ai_score, 4),
             diagnostic_contribution_used=diag_used,
@@ -146,7 +146,7 @@ def evaluate_forensic_integrity(
         return DecisionResult(
             status="COMPLETED",
             retryable=False,
-            outcome="No strong signal",
+            outcome="No Strong Signal",
             screening_score=screening_score,
             ai_ensemble_score=round(ai_score, 4),
             diagnostic_contribution_used=diag_used,

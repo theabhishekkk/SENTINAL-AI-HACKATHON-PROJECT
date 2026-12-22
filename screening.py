@@ -172,9 +172,9 @@ def identify_outcome(models, signal, low=LOW, high=HIGH):
     if len({model["vote"] for model in models}) > 1:
         return "Inconclusive", "The classifiers disagree on whether there is a manipulation signal.", combined
     if combined <= low:
-        return "No strong signal", "The combined signal falls below the screening cutoff.", combined
+        return "No Strong Signal", "The combined signal falls below the screening cutoff.", combined
     if combined >= high:
-        return "Flag for review", "The classifiers agree and the combined signal meets the review cutoff.", combined
+        return "Flag for Review", "The classifiers agree and the combined signal meets the review cutoff.", combined
     return "Inconclusive", "The combined signal lies between the screening cutoffs.", combined
 
 

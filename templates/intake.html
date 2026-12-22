@@ -50,7 +50,7 @@
               {% set outcome = scan.analysis.outcome %}
               <tr>
                 <th scope="row"><a href="{{ url_for('review', scan_id=scan.id) }}">{{ scan.analysis.filename }}</a></th>
-                <td><span class="outcome {{ 'clear' if outcome == 'No strong signal' else 'flag' if outcome == 'Flag for review' else 'uncertain' }}">{{ outcome }}</span></td>
+                <td><span class="outcome {{ 'clear' if outcome == 'No Strong Signal' else 'flag' if outcome == 'Flag for Review' else 'uncertain' }}">{{ outcome }}</span></td>
                 <td>{{ 'Saved' if scan.reviewed else 'Pending' }}</td>
               </tr>
             {% endfor %}

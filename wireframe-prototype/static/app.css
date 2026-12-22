@@ -49,6 +49,8 @@ small { color: var(--muted); display: block; }
 .menu a.active, .step.active { background: color-mix(in srgb, var(--mint) 14%, transparent); color: var(--mint); font-weight: 600; }
 .step-n { width: 22px; height: 22px; border-radius: 50%; border: 1px solid var(--line); display: grid; place-items: center; font-size: .75rem; flex: none; }
 .step.active .step-n { border-color: var(--mint); }
+.step[aria-disabled=true] { opacity: .45; cursor: not-allowed; }
+.step[aria-disabled=true]:hover { background: none; }
 .side-case { display: grid; gap: 4px; padding: 0 6px 14px; border-bottom: 1px solid var(--line); }
 .side-case-id { font-weight: 700; text-decoration: none; }
 .side-case-title { font-size: .86rem; color: var(--muted); }

@@ -1,5 +1,6 @@
 """The real screening engine: runs the team's sentinel_ai plugin and maps its result into an Observation."""
 import io
+import re
 import tempfile
 import threading
 import time
@@ -17,6 +18,7 @@ VIEWS = {"full": "Full", "face": "Face", "mirror": "Mirrored"}
 VOTES = {"flag": "Signal", "clear": "Low signal", "uncertain": "Uncertain"}
 PLOTS = {"face_crop": "face", "ela": "ela", "blur_residual": "noise", "fft": "fft"}
 HEAVY = "It looks heavily compressed, as forwarded photos often are, and that can mislead the models. Ask for the original file."
+NO_FACE = "No face was found. The app needs a clear face for a firm result, so this one can only be Inconclusive."
 OTHER_FACES = 4                 # besides the largest one, to keep the time per photo bounded
 STRONG_MARGIN = 0.10            # P4-C2: this far past a cutoff is strong, nearer is moderate
 
@@ -79,7 +81,8 @@ class PluginEngine(ScreeningEngine):
 
         def on_stage(stage, state, detail):
             if state == "running":
-                progress(STAGES[stage])
+                finished = re.match(r"\d+ of \d+ models", detail or "")
+                progress(STAGES[stage], f"{finished.group()} done" if finished else "")
 
         with self._lock, tempfile.TemporaryDirectory(prefix="sentinel-") as folder:
             result = self.engine.analyze(original, artifact_dir=folder, on_stage=on_stage)
@@ -92,12 +95,12 @@ class PluginEngine(ScreeningEngine):
             data = result.to_dict()
             files = data["diagnostics"].pop("artifacts")
             plots = {name: Path(files[key]).read_bytes() for key, name in PLOTS.items() if files.get(key)}
-            others = self._other_faces(original, result, plots)
+            others = self._other_faces(original, result, plots, progress)
         return self._observation(result, data, plots, working_path, time.perf_counter() - start, others)
 
-    def _other_faces(self, original, result, plots):
+    def _other_faces(self, original, result, plots, progress):
         """In a group photo, run the models on every other face too. They don't enter the combined value, but a signal
-        on one of them, or a face that could not be checked, stops the photo from reading "No strong signal"."""
+        on one of them, or a face that could not be checked, stops the photo from reading "No Strong Signal"."""
         if result.quality.face.face_count < 2:
             return []
         from sentinel_ai.plugins.base import check_scores
@@ -108,6 +111,7 @@ class PluginEngine(ScreeningEngine):
         for n, box in enumerate(find_faces(photo, c)[0][1:], start=2):
             if min(box[2:]) < c.min_face_size_px or len(out) == OTHER_FACES:
                 break
+            progress("Decision", f"checking face {n}")          # also where Cancel analysis can stop it
             crop, scores = crop_face(photo, box), []
             try:
                 for p in self.engine.plugins:
@@ -147,20 +151,26 @@ class PluginEngine(ScreeningEngine):
             notes.append(f"{face.face_count} faces found. The main result uses the largest one."
                          + (f" Checked on their own: {len(others)}." if others else "")
                          + (f" Not checked, too small or too many: {left}." if left else ""))
-        notes = [HEAVY if n.startswith("Heavy recompression suspected") else n for n in notes]
+        plain = lambda n: (HEAVY if n.startswith("Heavy recompression suspected") else
+                           NO_FACE if n.startswith("No face detected.") else n)
+        notes = [plain(n) for n in notes]
         value, c = round(result.screening_score / 100, 4), self.engine.config
-        if outcome == "Flag for review":
+        if outcome == "Flag for Review":
             reason = f"The three models agree, and the combined value {value:.2f} reached the flag cutoff {c.cutoff_high:.2f}."
-        elif outcome == "No strong signal":
+        elif outcome == "No Strong Signal":
             reason = (f"The combined value {value:.2f} is below the cutoff {c.cutoff_low:.2f}, and the models agree. "
                       "This does not show that the photo is real.")
         elif not result.quality.suitable_for_decisive:
-            why = [HEAVY if n.startswith("Heavy recompression suspected") else n for n in result.quality.limitations]
-            reason = "The photo is not good enough for a firm result. " + (why[0] if why else "")
+            why = [plain(n) for n in result.quality.limitations]
+            reason = why[0] if why and why[0] == NO_FACE else ("The photo is not good enough for a firm result. "
+                                                              + (why[0] if why else ""))
+        elif data["agreement"]["status"] == "disagree":
+            reason = (f"The three models disagree: their highest and lowest values are {data['agreement']['spread']:.2f} apart, "
+                      f"and {c.disagreement_threshold:.2f} or more counts as disagreement. A person should look, or ask for the original.")
         elif data["agreement"]["status"] == "agree":
             reason = f"The combined value {value:.2f} is between the two cutoffs, {c.cutoff_low:.2f} and {c.cutoff_high:.2f}."
         bad = [f"face {f['face']}" for f in others if f["vote"] in ("Signal", "Not checked")]
-        if bad and outcome == "No strong signal":
+        if bad and outcome == "No Strong Signal":
             outcome = "Inconclusive"
             reason = f"The largest face gave no strong signal, but {', '.join(bad)} gave a signal or could not be checked. Look at each face."
         return Observation(
@@ -178,7 +188,7 @@ class PluginEngine(ScreeningEngine):
     def decide(self, observation):
         """The plugin's own four gates already chose the outcome. Only the strength is added here."""
         d, c = observation["details"]["decision"], self.engine.config
-        margin = {"No strong signal": c.cutoff_low - d["combined"],
-                  "Flag for review": d["combined"] - c.cutoff_high}.get(d["outcome"])
+        margin = {"No Strong Signal": c.cutoff_low - d["combined"],
+                  "Flag for Review": d["combined"] - c.cutoff_high}.get(d["outcome"])
         strength = "weak" if margin is None else "strong" if margin >= STRONG_MARGIN else "moderate"
         return d["outcome"], d["reason"], d["combined"], strength

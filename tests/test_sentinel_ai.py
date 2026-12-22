@@ -45,7 +45,7 @@ def test_empty_and_corrupt_files_rejected(tmp_path: Path):
 
 
 def test_all_models_unavailable_never_looks_safe(tmp_path: Path):
-    """Fixes critical gap: 0 loaded models must NOT return 'No strong signal'."""
+    """Fixes critical gap: 0 loaded models must NOT return 'No Strong Signal'."""
     img = _make_textured_image(tmp_path / "sample.png")
     engine = _build_mock_engine([0.0, 0.0, 0.0], fail_flags=[True, True, True])
     res = engine.analyze(img)
@@ -96,7 +96,7 @@ def test_three_verdict_cutoffs_and_missing_exif_safety(tmp_path: Path):
     img = _make_textured_image(tmp_path / "clean.png")
 
     res_clear = _build_mock_engine([0.15, 0.20, 0.18], require_face=False).analyze(img)
-    assert res_clear.outcome == "No strong signal"
+    assert res_clear.outcome == "No Strong Signal"
     assert res_clear.exif.status == "MISSING"
     assert "not verified authenticity" in res_clear.primary_reason.lower()
 
@@ -104,7 +104,7 @@ def test_three_verdict_cutoffs_and_missing_exif_safety(tmp_path: Path):
     assert res_mid.outcome == "Inconclusive"
 
     res_flag = _build_mock_engine([0.82, 0.85, 0.80], require_face=False).analyze(img)
-    assert res_flag.outcome == "Flag for review"
+    assert res_flag.outcome == "Flag for Review"
 
 
 def test_low_light_image_flagged_as_limitation(tmp_path: Path):

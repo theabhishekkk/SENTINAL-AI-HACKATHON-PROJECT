@@ -64,6 +64,11 @@ class Invalid(ValueError):
     """A request the rules do not allow; the message is shown to the investigator."""
 
 
+class Cancelled(BaseException):
+    """Cancel analysis was asked while an image is being screened (BU-16). Raised from progress(), so the engine stops
+    at its next stage. A BaseException, so an engine's own "except Exception" can't swallow it."""
+
+
 class Backend(ExamMixin):
     Invalid, actor = Invalid, ACTOR
     label, full_label = staticmethod(ev_label), staticmethod(ev_full)
@@ -84,6 +89,7 @@ class Backend(ExamMixin):
         self._ready_at = (None, 0.0)   # last readiness answer and when it was asked
         self._need_test = True         # BU-12: the self-test runs at app start and before each analysis starts
         self._self_test = None
+        self._stage_note = (None, "")  # e.g. "2 of 3 models done", for the image being screened
         self.requeue_after_restart()
         self.clean_staging()
         self.clean_closed_working_copies()
@@ -222,6 +228,8 @@ class Backend(ExamMixin):
 
     def reopen(self, cid, mode, statement, confirm):
         row = self.case(cid)
+        if row["deleted_at"]:
+            raise Invalid(f"{row['id']} was deleted.")
         if not row["closed"]:
             raise Invalid("This case is not closed.")
         if mode not in ("continue", "child") or not statement or (confirm or "").strip() != row["id"]:
@@ -312,7 +320,7 @@ class Backend(ExamMixin):
         except Invalid as exc:
             problem = str(exc)
         if not problem:
-            dup = next((e["id"] for e in self.lineage_evidence(cid) if e["sha256"] == sha), None)
+            dup = next((ev_full(e["id"], e["case_id"]) for e in self.lineage_evidence(cid) if e["sha256"] == sha), None)
             if dup:
                 problem = f"Already in this case as {dup}"
             else:
@@ -437,18 +445,20 @@ class Backend(ExamMixin):
         """BE-02 (decided 22 Dec): images left "screening" go back to the queue, first in line. Nothing half-saved
         is kept, the restart doesn't use up the image's one retry, and the case history records it."""
         with db.Tx(self.conn) as c:
-            rows = c.execute("SELECT id, case_id, working_path FROM evidence WHERE queue_status = 'screening' "
-                             "ORDER BY queue_rank").fetchall()
-            if not rows:
-                return
+            stuck = c.execute("SELECT id, case_id, working_path, cancel_requested FROM evidence "
+                              "WHERE queue_status = 'screening' ORDER BY queue_rank").fetchall()
+            for r in stuck:
+                if r["cancel_requested"]:                 # BU-16: a cancel asked before the stop still counts
+                    self._save_cancelled(c, r["id"], r["case_id"])
+            rows = [r for r in stuck if not r["cancel_requested"]]
             first = c.execute("SELECT min(queue_rank) FROM evidence WHERE queue_status = 'queued'").fetchone()[0]
             start = (first if first is not None else 1) - len(rows) - 1
             for i, r in enumerate(rows):
                 c.execute("UPDATE evidence SET queue_status = 'queued', stage = NULL, started_at = NULL, "
                           "attempts = MAX(attempts - 1, 0), queue_rank = ? WHERE id = ?", (start + i, r["id"]))
-                self.log(c, r["case_id"], "analysis_requeued", f"Analysis of {r['id']} was interrupted by a restart; "
-                         "it is back in the queue, first in line", r["id"])
-        for r in rows:                                # a working copy may be half-written: make it again
+                self.log(c, r["case_id"], "analysis_requeued", f"Analysis of {ev_label(r['id'])} was interrupted by a "
+                         "restart; it is back in the queue, first in line", r["id"])
+        for r in stuck:                               # a working copy may be half-written: make it again
             Path(r["working_path"]).unlink(missing_ok=True)
 
     @staticmethod
@@ -515,16 +525,45 @@ class Backend(ExamMixin):
             self.log(c, cid, "analysis_resumed", "Analysis resumed: next in line")
         self.analysis_starting()
 
-    def remove_from_queue(self, cid):
+    def cancel_analysis(self, cid):
+        """BU-16: the case's waiting and paused images become Not analysed at once. An image being screened stops at
+        its next stage: nothing from it is saved, its try doesn't count, and it becomes Not analysed too. Saved
+        results stay, and the next case in the queue starts. Start analysis puts the images back."""
         with db.Tx(self.conn) as c:
             n = c.execute("UPDATE evidence SET queue_status = 'removed' WHERE case_id = ? AND queue_status IN ('queued', 'paused')",
                           (cid,)).rowcount
-            if not n:
-                raise Invalid("Nothing is waiting in the queue.")
-            self.log(c, cid, "removed_from_queue", f"{n} image{'s' * (n != 1)} removed from the queue. Evidence and Evidence IDs kept")
+            current = c.execute("SELECT id FROM evidence WHERE case_id = ? AND queue_status = 'screening' "
+                                "AND cancel_requested = 0", (cid,)).fetchone()
+            if not n and not current:
+                raise Invalid("Nothing is waiting or being analysed.")
+            if current:
+                c.execute("UPDATE evidence SET cancel_requested = 1 WHERE id = ?", (current["id"],))
+            parts = [f"{n} waiting image{'s' * (n != 1)} not analysed"] if n else []
+            parts += [f"{ev_label(current['id'])} stops at its next stage"] if current else []
+            self.log(c, cid, "analysis_cancelled", "Analysis cancelled: " + "; ".join(parts) + ". Evidence and Evidence IDs kept")
+
+    def _cancel_asked(self, eid):
+        return bool(self.conn.execute("SELECT cancel_requested FROM evidence WHERE id = ?", (eid,)).fetchone()[0])
+
+    def _save_cancelled(self, c, eid, cid):
+        c.execute("UPDATE evidence SET queue_status = 'removed', stage = NULL, started_at = NULL, cancel_requested = 0, "
+                  "attempts = MAX(attempts - 1, 0) WHERE id = ?", (eid,))
+        self.log(c, cid, "screening_cancelled", f"Screening of {ev_label(eid)} stopped: not analysed, nothing saved", eid)
+
+    def _stop_cancelled(self, eid, cid):
+        Path(self.evidence(eid)["working_path"]).unlink(missing_ok=True)
+        with db.Tx(self.conn) as c:
+            self._save_cancelled(c, eid, cid)
+        return True
+
+    def stage_note(self, eid):
+        """How far the running stage is ("2 of 3 models done"), or an empty string."""
+        return self._stage_note[1] if self._stage_note[0] == eid else ""
 
     def start_analysis(self, cid):
-        """Put removed images back at the end of the queue."""
+        """Put the images left Not analysed by Cancel analysis back at the end of the queue."""
+        if self.case(cid)["closed"]:
+            raise Invalid("The case is closed. Reopen it first.")
         with db.Tx(self.conn) as c:
             rank = (c.execute("SELECT max(queue_rank) FROM evidence").fetchone()[0] or 0) + 1
             rows = c.execute("SELECT id FROM evidence WHERE case_id = ? AND queue_status = 'removed' ORDER BY seq", (cid,)).fetchall()
@@ -614,13 +653,19 @@ class Backend(ExamMixin):
             c.execute("UPDATE evidence SET queue_status = 'screening', stage = ?, started_at = ?, attempts = attempts + 1,"
                       " engine = ?, engine_settings = ? WHERE id = ?",
                       (STAGES[0], now, self.engine.name, json.dumps(self.engine.settings()), row["id"]))
-            self.log(c, row["case_id"], "analysis_started", f"Analysis started for {row['id']}", row["id"], at=now)
+            self.log(c, row["case_id"], "analysis_started", f"Analysis started for {ev_label(row['id'])}", row["id"], at=now)
         eid, cid = row["id"], row["case_id"]
         try:
             raw = Path(row["original_path"]).read_bytes()
             if hashlib.sha256(raw).hexdigest() != row["sha256"]:
                 return self._fail(eid, cid, "the stored file no longer matches its SHA-256")
-            progress = lambda stage: self.conn.execute("UPDATE evidence SET stage = ? WHERE id = ?", (stage, eid))
+
+            def progress(stage, note=""):
+                if self._cancel_asked(eid):
+                    raise Cancelled
+                self._stage_note = (eid, note)
+                self.conn.execute("UPDATE evidence SET stage = ? WHERE id = ?", (stage, eid))
+
             for attempt in (1, 2, 3):
                 # Integrity re-check (phase 3, decided 22 Dec): each attempt screens a fresh clone of the original;
                 # afterwards the original must still match its registered SHA-256 and the working copy its own.
@@ -634,7 +679,7 @@ class Backend(ExamMixin):
                 except ScreeningRejected as exc:
                     return self._fail(eid, cid, str(exc))
                 except Exception:
-                    if row["attempts"] < 1:                   # an error retries once (P4-C2)
+                    if row["attempts"] < 1 and not self._cancel_asked(eid):       # an error retries once (P4-C2)
                         self.conn.execute("UPDATE evidence SET queue_status = 'queued', stage = NULL WHERE id = ?", (eid,))
                         return True
                     return self._fail(eid, cid, "the models could not read this image (tried twice)")
@@ -651,6 +696,8 @@ class Backend(ExamMixin):
             data = obs.to_dict()
             result, reason, combined, strength = self.engine.decide(data)
             with db.Tx(self.conn) as c:
+                if self._cancel_asked(eid):                   # asked after the last stage: still nothing is saved
+                    raise Cancelled
                 now = db.utcnow()
                 c.execute("INSERT OR REPLACE INTO observations (evidence_id, case_id, data_json, created_at) VALUES (?,?,?,?)",
                           (eid, cid, json.dumps(data), now))
@@ -663,13 +710,15 @@ class Backend(ExamMixin):
                     image_node = c.execute("SELECT id FROM nodes WHERE evidence_id = ? AND kind = 'image'", (eid,)).fetchone()
                     face = c.execute("INSERT INTO nodes (case_id, kind, evidence_id, attrs_json, created_at) VALUES (?, 'face', ?, ?, ?)",
                                      (cid, eid, json.dumps({"box": data["face"].get("box")}), now)).lastrowid
-                    hid = self.log(c, cid, "graph_updated", f"Face found in {eid}", eid, at=now)
+                    hid = self.log(c, cid, "graph_updated", f"Face found in {ev_label(eid)}", eid, at=now)
                     if image_node:
                         c.execute("INSERT INTO edges (case_id, source_id, target_id, kind, method, confidence, history_id, created_at)"
                                   " VALUES (?,?,?, 'contains', ?, NULL, ?, ?)", (cid, image_node["id"], face, self.engine.name, hid, now))
-                self.log(c, cid, "screening_finished", f"Screening finished for {eid}: {result}", eid, at=now)
+                self.log(c, cid, "screening_finished", f"Screening finished for {ev_label(eid)}: {result}", eid, at=now)
             show_screening(ev_full(eid, cid), row["original_name"], data, checks["findings"], result, reason, combined, strength,
                            self.engine.thresholds(), simulated=self.engine.simulated)
+        except Cancelled:                                       # BU-16: not analysed, and the next image starts
+            return self._stop_cancelled(eid, cid)
         except Exception as exc:                                # never let one image stop the queue
             return self._fail(eid, cid, f"an unexpected error ({type(exc).__name__})")
         return True
@@ -681,6 +730,10 @@ class Backend(ExamMixin):
     def _back_first_in_line(self, eid, cid, working_path):
         """BU-12: the models stopped mid-image. The image goes back to the queue first in line, not Failed; its try
         doesn't count, nothing half-saved is kept, and the queue waits for the readiness check to pass."""
+        if self._cancel_asked(eid):
+            self._stop_cancelled(eid, cid)
+            self._ready_at, self._waiting = (False, time.time()), True
+            return False
         Path(working_path).unlink(missing_ok=True)
         with db.Tx(self.conn) as c:
             first = c.execute("SELECT min(queue_rank) FROM evidence").fetchone()[0] or 1
@@ -694,6 +747,8 @@ class Backend(ExamMixin):
 
     def _fail(self, eid, cid, why):
         """Q8 (BU-02, decided 22 Dec): mark the image Failed and save its cause; no outcome is saved."""
+        if self._cancel_asked(eid):                             # BU-16: cancelled, so not a failure
+            return self._stop_cancelled(eid, cid)
         with db.Tx(self.conn) as c:
             now = db.utcnow()
             stage = c.execute("SELECT stage FROM evidence WHERE id = ?", (eid,)).fetchone()["stage"]
@@ -796,6 +851,8 @@ class Backend(ExamMixin):
                      + f"{ev_label(eid)}", eid)
 
     def save_notes(self, cid, notes):
+        if self.case(cid)["closed"]:
+            raise Invalid("The case is closed. Reopen it first.")
         with db.Tx(self.conn) as c:
             c.execute("UPDATE cases SET notes = ? WHERE id = ?", ((notes or "")[:4000], cid))
             self.log(c, cid, "notes_saved", "Case notes updated")
@@ -804,6 +861,8 @@ class Backend(ExamMixin):
         """Record final decision: the only status set by hand. The record becomes read-only."""
         if final_decision not in FINAL_DECISIONS:
             raise Invalid("Choose a final decision.")
+        if self.case(cid)["closed"]:                        # the saved final decision is never replaced in place
+            raise Invalid("The case is already closed. Reopen it first.")
         if self.status(cid) == "Pending Analysis":
             raise Invalid("Wait for the analysis to finish first.")
         if final_decision == "No Further Action":           # UB-02 (BU-01): every image needs a decision first

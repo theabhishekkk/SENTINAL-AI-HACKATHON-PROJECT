@@ -25,7 +25,7 @@
         {%- else %}{% if earlier %} added for the {{ earlier.id|evid(true) }} request  ·{% endif %} image {{ position.index }} of {{ position.total }} in this case{% endif %}</p>
     </div>
     <div class="actions">
-      <a class="button" href="{{ url_for('report_print', cid=case.id) }}" target="_blank" rel="noopener">Download PDF</a>
+      {% if not case.closed %}<a class="button" href="{{ url_for('report_print', cid=case.id) }}" target="_blank" rel="noopener">Download PDF</a>{% endif %}
       <a class="button" href="/api/evidence/{{ selected.id }}/report">Download JSON</a>
     </div>
   </div>
@@ -123,7 +123,9 @@
           <p class="muted small">In {{ selected.origin_decision.case_id }}: {{ selected.origin_decision.value }} ({{ selected.origin_decision.at|when }})</p>
         {% endif %}
         {% if case.closed %}
-          <p>{{ selected.decision.value if selected.decision else 'No decision recorded' }}</p>
+          <p><strong>{{ selected.decision.value if selected.decision else 'No decision recorded' }}</strong></p>
+          {% if selected.decision %}<p class="muted small">{{ selected.decision.at|when }}  ·  {{ selected.decision.by or 'investigator' }}</p>
+          <h3 class="list-title">Observations and notes</h3><p>{{ selected.decision.note or 'None' }}</p>{% endif %}
           <p class="muted small">The case is closed. Reopen it from the case dashboard to change anything.</p>
         {% else %}
         <form id="decision-form" class="form" data-eid="{{ selected.id }}" data-case="{{ case.id }}">
@@ -164,6 +166,7 @@
       <a class="button primary" href="{{ url_for('w08', cid=case.id, e=selected.id, finalise=1) }}">Finalise case</a>
       <a class="button" href="{{ url_for('w05', cid=case.id, back=url_for('w08', cid=case.id, e=selected.id)) }}">Add more images</a>
     </div>
+    {% else %}<div class="actions"><a class="button" href="{{ url_for('w02', cid=case.id) }}">Back to case dashboard</a></div>
     {% endif %}
   </div>
 

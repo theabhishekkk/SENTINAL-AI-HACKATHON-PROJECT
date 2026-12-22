@@ -16,10 +16,22 @@
     <div class="actions end"><button type="button" class="button" data-leave="stay">Stay here</button></div>
   </div>
 </div>
+{# W07b (BU-16) #}
+<div class="modal-backdrop" id="cancel-dialog" hidden>
+  <div class="modal" role="dialog" aria-modal="true" aria-labelledby="cancel-title" aria-describedby="cancel-text">
+    <div class="modal-head"><h2 id="cancel-title">Cancel the analysis of {{ case.id }}?</h2><button type="button" class="close" data-cancel-choice="keep" aria-label="Close">×</button></div>
+    <p class="muted" id="cancel-text"></p>
+    <div class="actions end">
+      <button type="button" class="button primary" data-cancel-choice="keep">Keep analysing</button>
+      <button type="button" class="button danger" data-cancel-choice="cancel">Cancel analysis</button>
+    </div>
+  </div>
+</div>
 <script>
 (() => {
   const box = document.getElementById('analysis');
   const dialog = document.getElementById('leave-dialog');
+  const cancelDialog = document.getElementById('cancel-dialog');
   let pendingHref = null;
 
   async function refresh() {
@@ -27,6 +39,13 @@
     box.innerHTML = html;
     const panel = box.querySelector('[data-run-state]');
     box.dataset.state = panel ? panel.dataset.runState : '';
+    if (!panel) return;
+    const off = JSON.parse(panel.dataset.stepsOff || '{}');   // steps open up as results arrive (UB-10)
+    document.querySelectorAll('[data-step]:not(.active)').forEach((a) => {
+      const why = off[a.dataset.step];
+      if (why) { a.removeAttribute('href'); a.setAttribute('aria-disabled', 'true'); a.title = why; }
+      else { a.href = a.dataset.href; a.removeAttribute('aria-disabled'); a.removeAttribute('title'); a.removeAttribute('role'); }
+    });
   }
   setInterval(() => { if (['queued', 'running', 'paused', 'waiting'].includes(box.dataset.state)) refresh(); }, 1200);
 
@@ -40,11 +59,28 @@
       refresh();
       return;
     }
+    const ask = e.target.closest('[data-cancel]');
+    if (ask) {
+      document.getElementById('cancel-text').textContent = ask.dataset.cancel;
+      cancelDialog.hidden = false;
+      cancelDialog.querySelector('.button.primary').focus();
+      return;
+    }
     const b = e.target.closest('[data-run-action]');
     if (!b) return;
     b.disabled = true;
     const res = await api('POST', `/api/cases/${box.dataset.case}/run/${b.dataset.runAction}`);
     if (res.error) toast(res.error);
+    refresh();
+  });
+
+  cancelDialog.addEventListener('click', async (e) => {
+    const t = e.target.closest('[data-cancel-choice]');
+    if (!t) return;
+    cancelDialog.hidden = true;
+    if (t.dataset.cancelChoice === 'keep') return;
+    const res = await api('POST', `/api/cases/${box.dataset.case}/run/cancel`);
+    toast(res.error || 'Analysis cancelled. Saved results stay');
     refresh();
   });
 

@@ -21,6 +21,20 @@ STATUSES = ["New", "Pending Analysis", "Pending Review", "Closed"]
 NEEDS_MORE = DECISIONS[2]
 
 
+def steps_off(closed, has_images, any_analysed, needs_more):
+    """UB-10 (decided 23 Dec, UX C0-I): the Workflow steps that can't be used yet, by number, and why."""
+    off = {}
+    if closed:
+        off[1] = "Closed case: reopen it from the case dashboard"
+    if not has_images:
+        off[2] = "No images yet: upload evidence first"
+    if not any_analysed:
+        off[3] = off[5] = "Nothing analysed yet"
+    if not needs_more:
+        off[4] = "No evidence requested"
+    return off
+
+
 def create_app(data_dir, engine=None, start_worker=True):
     app = Flask(__name__, template_folder=str(HERE / "templates"), static_folder=str(HERE / "static"))
     app.config["MAX_CONTENT_LENGTH"] = 21 * 1024 * 1024
@@ -113,6 +127,8 @@ def create_app(data_dir, engine=None, start_worker=True):
                 "pending_review": sum(1 for e in own if e["queue_status"] in ("screened", "failed")) - decided,
                 "last_evidence_added": max((db.to_epoch(e["added_at"]) for e in own), default=None),
                 "evidence": views, "history": history, "runs": [], "awaiting": bool(row["awaiting"]),
+                "steps_off": steps_off(bool(row["closed"]), bool(own), any(e["queue_status"] in ("screened", "failed") for e in evs),
+                                       any(v["decision"] and v["decision"]["value"] == NEEDS_MORE for v in views)),
                 "question": be.question(cid), "undecided": undecided, "not_reviewed": NOT_REVIEWED,
                 "active_run": {"state": "paused"} if paused and len(paused) == len(own_active) else None}
 
@@ -130,6 +146,16 @@ def create_app(data_dir, engine=None, start_worker=True):
         return {"case": c, "models": [(name, repo, w) for repo, name, w in be.engine.models], "generated": time.time(),
                 "pending": be.pending_work(c["id"]), "needs_outside": exam.NEEDS_OUTSIDE, "thresholds": be.engine.thresholds(),
                 "versions": [{**v, "at": db.to_epoch(v["created_at"])} for v in be.final_reports(c["id"])]}
+
+    def cancel_text(done, total, current, images):
+        """W07b: what Cancel analysis does to this case now. None when there is nothing to cancel."""
+        if not images:
+            return None
+        names = (images[0] if len(images) == 1 else f"The {len(images)} images not finished" if len(images) > 4
+                 else ", ".join(images[:-1]) + f" and {images[-1]}")
+        return (f"{done} of {total} images done. " + (f"{current} is being screened: it stops now and nothing from it is saved. " if current else "")
+                + f"{names} become{'s' * (len(images) == 1)} Not analysed" + ("; saved results stay." if done else ".")
+                + " Start analysis puts " + ("it" if len(images) == 1 else "them") + " back in the queue later.")
 
     def analysis_view(cid):
         """W06/W07 without runs: the images confirmed last, plus any still waiting, in queue order."""
@@ -168,14 +194,19 @@ def create_app(data_dir, engine=None, start_worker=True):
             lines = {"screened": ["Complete: results ready"], "failed": [f"Failed: {e['failure']}"],
                      "queued": ["Waiting for the screening models" if state == "waiting" else
                                 "Waiting in the queue" if state == "queued" else "Queued"],
-                     "paused": ["Paused: not started yet"], "removed": ["Removed from the queue: start analysis to screen it"],
-                     "screening": [f"Running: {e['stage']}" if e["stage"] != "AI models" else "Running: AI model inference"]}[s]
+                     "paused": ["Paused: not started yet"], "removed": ["Not analysed: Start analysis puts it back in the queue"],
+                     "screening": ["Stopping: nothing from this image will be saved"] if e["cancel_requested"] else
+                                  [("Running: " + ("AI model inference" if e["stage"] == "AI models" else e["stage"] or STAGES[0]))
+                                   + (f" ({be.stage_note(e['id'])})" if be.stage_note(e["id"]) else "")]}[s]
             if face_skip:
                 lines.append("Limitation: no face found, so face-based checks were skipped")
             rows.append({"id": e["id"], "label": ev_label(e["id"]), "name": e["original_name"], "stages": stages,
                          "lines": lines, "ready": s in ("screened", "failed"), "failed": s == "failed"})
         done = sum(1 for e in shown if e["queue_status"] in ("screened", "failed"))
         ahead = None
+        current = next((e for e in shown if e["queue_status"] == "screening"), None)
+        stopping = bool(current and current["cancel_requested"])
+        left_out = [ev_label(e["id"]) for e in shown if e["queue_status"] in ("queued", "paused") or (e is current and not stopping)]
         if state == "queued" and running:
             rc = running["case_id"]
             same = [e for e in be.lineage_evidence(rc) if e["case_id"] == rc and e["queue_status"] != "removed"]
@@ -187,7 +218,9 @@ def create_app(data_dir, engine=None, start_worker=True):
         timed = [db.to_epoch(e["finished_at"]) - db.to_epoch(e["started_at"]) for e in shown
                  if e["queue_status"] == "screened" and e["started_at"] and e["finished_at"]]
         left = (len(shown) - done) * (sum(timed) / len(timed)) / 60 if timed and done < len(shown) else None
-        return {"id": None, "case_id": cid, "state": state, "total": len(shown), "done": done,
+        return {"cancel_text": cancel_text(done, len(shown), None if stopping or not current else ev_label(current["id"]), left_out),
+                "stopping": stopping, "screening_now": ev_label(current["id"]) if current else None,
+                "id": None, "case_id": cid, "state": state, "total": len(shown), "done": done,
                 "percent": int(100 * done / len(shown)), "rows": rows, "ahead": ahead,
                 "evidence_ids": [ev_label(e["id"]) for e in shown], "queued_at": db.to_epoch(latest),
                 "start_at": min(started) if started else None,
@@ -196,7 +229,7 @@ def create_app(data_dir, engine=None, start_worker=True):
                 "minutes_left": max(1, round(left)) if left is not None else None, "closed": bool(be.case(cid)["closed"]),
                 "failed_model": be.self_test_state().get("failed") if state == "waiting" else None,
                 "just_started": state == "running" and done == 0 and not any(e["queue_status"] == "screening" and e["stage"] not in (None, STAGES[0]) for e in shown),
-                "label": {"queued": "Queued", "running": "Analysing", "paused": "Paused", "done": "Finished", "removed": "Not queued",
+                "label": {"queued": "Queued", "running": "Analysing", "paused": "Paused", "done": "Finished", "removed": "Not analysed",
                           "waiting": "Waiting"}[state]}
 
     def models_label():
@@ -226,7 +259,7 @@ def create_app(data_dir, engine=None, start_worker=True):
                 "Pending Review": "review", "Needs evidence": "review", "Closed": "closed", "Decided": "closed"}.get(label, "new")
 
     def outcome_class(o):
-        return {"No strong signal": "clear", "Flag for review": "flag", "Inconclusive": "uncertain"}.get(o, "")
+        return {"No Strong Signal": "clear", "Flag for Review": "flag", "Inconclusive": "uncertain"}.get(o, "")
 
     @app.template_filter("when")
     def when(ts):
@@ -312,7 +345,8 @@ def create_app(data_dir, engine=None, start_worker=True):
                                                                      "W02b" if request.args.get("delete") and c["closed"] else "W02")
         return render_template("w02.html", screen=screen, case=c, created=request.args.get("created") == "1",
                                reopen=screen == "W02a", delete=screen == "W02b", show_history=request.args.get("history") == "1", step=None,
-                               can_start=any(e["status"] == "removed" for e in c["evidence"]))
+                               run=analysis_view(c["id"]) if c["status"] == "Pending Analysis" else None,
+                               can_start=not c["closed"] and any(e["status"] == "removed" and not e["inherited"] for e in c["evidence"]))
 
     @app.get("/cases/<cid>/upload")
     def w05(cid):
@@ -518,7 +552,7 @@ def create_app(data_dir, engine=None, start_worker=True):
     @app.post("/api/cases/<cid>/run/<action>")
     def api_run(cid, action):
         cid = cid.upper()
-        actions = {"pause": be.pause, "resume": be.resume, "remove": be.remove_from_queue, "start": be.start_analysis,
+        actions = {"pause": be.pause, "resume": be.resume, "cancel": be.cancel_analysis, "start": be.start_analysis,
                    "keep": be.note_left_running}
         if action not in actions:
             abort(404)

@@ -45,9 +45,9 @@ def screened(tmp_path, engine, raw):
 
 
 @pytest.mark.parametrize("scores,outcome,strength", [
-    ((0.95, 0.95, 0.95), "Flag for review", "strong"),
-    ((0.10, 0.10, 0.10), "No strong signal", "strong"),
-    ((0.36, 0.36, 0.36), "No strong signal", "moderate"),
+    ((0.95, 0.95, 0.95), "Flag for Review", "strong"),
+    ((0.10, 0.10, 0.10), "No Strong Signal", "strong"),
+    ((0.36, 0.36, 0.36), "No Strong Signal", "moderate"),
     ((0.60, 0.60, 0.60), "Inconclusive", "weak"),
     ((0.95, 0.95, 0.60), "Inconclusive", "weak"),
 ])
@@ -122,3 +122,28 @@ def test_capture_time_is_read_and_gps_is_not():
 def test_transparent_pixels_become_white():
     image = Image.new("RGBA", (10, 10), (255, 0, 0, 0))
     assert prepare_working_copy(image)[0].getpixel((5, 5)) == (255, 255, 255)
+
+
+def test_cancel_stops_the_plugin_between_models(tmp_path):
+    """BU-16 on the real pipeline: the stop passes through the plugin's own error handling, and frees its lock."""
+    engine = make_engine()
+    app = create_app(tmp_path, engine=PluginEngine(engine), start_worker=False)
+    backend = app.extensions["sentinel"]
+    case = backend.create_case("Cancel")
+    evidence = backend.confirm(case, [backend.stage_file(case, "a.png", picture())["staging_id"]])[0][0]
+    first, asked, last = engine.plugins[0], [], []
+    run_first, run_last = first.predict_with_tta, engine.plugins[2].predict_with_tta
+
+    def cancel_after_first(*args, **kwargs):
+        if not asked:
+            asked.append(1)
+            backend.cancel_analysis(case)
+        return run_first(*args, **kwargs)
+    first.predict_with_tta = cancel_after_first
+    engine.plugins[2].predict_with_tta = lambda *a, **k: last.append(1) or run_last(*a, **k)
+    assert backend.run_next()
+    row = backend.evidence(evidence)
+    assert row["queue_status"] == "removed" and not backend.outcome_of(evidence) and not last
+    backend.start_analysis(case)
+    assert backend.run_next() and backend.evidence(evidence)["queue_status"] == "screened"
+    assert backend.stage_note(evidence) == "" or "models" not in backend.stage_note(evidence)

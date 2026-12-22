@@ -90,7 +90,8 @@ class ScreeningEngine(ABC):
 
     @abstractmethod
     def screen(self, original: bytes, working_path: str, progress) -> Observation:
-        """Screen one image. Call progress(stage_name) as each of STAGES starts."""
+        """Screen one image. Call progress(stage_name) as each of STAGES starts; an optional second
+        text says how far it is. progress() raises when the analysis was cancelled: let it through (BU-16)."""
 
 
 class StubEngine(ScreeningEngine):

@@ -4,7 +4,7 @@ from dataclasses import asdict, dataclass, field
 from typing import Any, Dict, List, Literal, Optional
 
 RunStatus = Literal["COMPLETED", "REJECTED_INPUT", "TECHNICAL_FAILURE"]
-ScreeningOutcome = Optional[Literal["No strong signal", "Inconclusive", "Flag for review"]]
+ScreeningOutcome = Optional[Literal["No Strong Signal", "Inconclusive", "Flag for Review"]]
 ExifStatus = Literal["PRESENT", "MISSING", "UNREADABLE"]
 PluginStatus = Literal["ok", "unavailable", "invalid_labels", "error"]
 

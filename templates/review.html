@@ -10,7 +10,7 @@
     <a class="button secondary" href="{{ url_for('export_report', scan_id=report.evidence_id) }}">Download JSON</a>
   </div>
 
-  {% set tone = 'clear' if report.outcome == 'No strong signal' else 'flag' if report.outcome == 'Flag for review' else 'uncertain' %}
+  {% set tone = 'clear' if report.outcome == 'No Strong Signal' else 'flag' if report.outcome == 'Flag for Review' else 'uncertain' %}
   <section class="panel outcome-panel {{ tone }}" aria-labelledby="outcome-heading">
     <div>
       <p class="tag">Screening outcome</p>
