@@ -16,6 +16,11 @@
       <p class="tag">Screening outcome</p>
       <h2 id="outcome-heading">{{ report.outcome }}</h2>
       <p>{{ report.reason }}</p>
+      {% if report.uncertainty_notes %}
+        <ul class="flags">
+          {% for note in report.uncertainty_notes %}<li>{{ note }}</li>{% endfor %}
+        </ul>
+      {% endif %}
     </div>
     <div class="outcome-meta">
       {% if report.score is not none %}
@@ -23,6 +28,7 @@
         <strong>{{ '%.1f' | format(report.score * 100) }} / 100</strong>
       {% endif %}
       <span>{{ '%.2f' | format(report.elapsed_seconds) }} s total scan time</span>
+      {% if report.engine %}<span>{{ report.engine }}</span>{% endif %}
     </div>
   </section>
 

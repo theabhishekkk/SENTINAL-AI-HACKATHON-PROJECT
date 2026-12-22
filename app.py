@@ -14,11 +14,13 @@ from flask import (
 )
 from werkzeug.exceptions import RequestEntityTooLarge
 
+from plugin_screening import PluginEngine, screen_with_plugin
 from screening import HIGH, LOW, MAX_BYTES, InvalidImage, ModelEngine, screen
 
 DECISIONS = ("Refer to Lab", "No Further Action", "Need More Info")
 VIEWS = {"original": "Original preview", "ela": "ELA view · JPEG Q90",
          "noise": "Blur residual", "fft": "Frequency spectrum"}
+ENGINES = {"ensemble": "Proposal ensemble", "plugin": "Sentinel AI plugin"}
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS scans (
     id TEXT PRIMARY KEY,
@@ -44,12 +46,13 @@ def now():
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
 
-def create_app(directory=None, engine=None):
+def create_app(directory=None, engine=None, plugin_engine=None):
     app = Flask(__name__)
     app.secret_key = secrets.token_bytes(32)
     app.config.update(
         MAX_CONTENT_LENGTH=MAX_BYTES + 128 * 1024,
-        MAX_FORM_MEMORY_SIZE=64 * 1024,
+        # This must exceed the 64 KB parser chunk, or larger uploads fail with a 413.
+        MAX_FORM_MEMORY_SIZE=500_000,
         SESSION_COOKIE_SAMESITE="Strict",
         TRUSTED_HOSTS=["localhost", "127.0.0.1", "[::1]"],
     )
@@ -57,6 +60,7 @@ def create_app(directory=None, engine=None):
     root.mkdir(mode=0o700, parents=True, exist_ok=True)
     database = root / "scans.sqlite3"
     model_engine = engine if engine is not None else ModelEngine()
+    plugin_engine = plugin_engine if plugin_engine is not None else PluginEngine()
     low = float(os.environ.get("SENTINEL_LOW_CUTOFF", LOW))
     high = float(os.environ.get("SENTINEL_HIGH_CUTOFF", HIGH))
     if not 0 < low < 0.5 < high < 1:
@@ -110,7 +114,7 @@ def create_app(directory=None, engine=None):
             {"id": scan["id"], "analysis": json.loads(scan["analysis"]), "reviewed": scan["reviewed"]}
             for scan in scans
         ]
-        return render_template("intake.html", recent=recent, error=error)
+        return render_template("intake.html", recent=recent, error=error, engines=ENGINES)
 
     def get_report(scan_id):
         with closing(connect()) as db:
@@ -132,15 +136,22 @@ def create_app(directory=None, engine=None):
         upload = request.files.get("image")
         if upload is None or not upload.filename:
             return show_intake("Choose a still image to start screening."), 400
+        engine_name = request.form.get("engine", "ensemble")
+        if engine_name not in ENGINES:
+            return show_intake("Choose one of the listed screening engines."), 400
         filename = upload.filename.replace("\\", "/").rsplit("/", 1)[-1]
         filename = "".join(char for char in filename if char.isprintable())[:255] or "image"
         raw = upload.stream.read(MAX_BYTES + 1)
         try:
-            analysis, previews = screen(raw, model_engine, low, high)
+            if engine_name == "plugin":
+                analysis, previews = screen_with_plugin(raw, plugin_engine)
+            else:
+                analysis, previews = screen(raw, model_engine, low, high)
         except InvalidImage as error:
             return show_intake(str(error)), 400
         scan_id = f"EV-{uuid4().hex}"
-        analysis.update(evidence_id=scan_id, filename=filename, received_at=received)
+        analysis.update(evidence_id=scan_id, filename=filename, received_at=received,
+                        engine=ENGINES[engine_name])
         with closing(connect()) as db, db:
             db.execute("INSERT INTO scans (id, analysis, original) VALUES (?, ?, ?)",
                        (scan_id, json.dumps(analysis, allow_nan=False), raw))

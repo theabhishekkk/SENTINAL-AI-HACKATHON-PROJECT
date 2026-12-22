@@ -158,6 +158,12 @@ def diagnostics(image, face):
     return images, values
 
 
+def png_bytes(image):
+    output = BytesIO()
+    image.save(output, "PNG")
+    return output.getvalue()
+
+
 def identify_outcome(models, signal, low=LOW, high=HIGH):
     if any(model["score"] is None for model in models):
         return "Inconclusive", "A required model could not score this image.", None
@@ -246,11 +252,7 @@ def screen(raw, engine, low=LOW, high=HIGH):
         row["seconds"] = round(perf_counter() - started, 4)
         rows.append(row)
     outcome, reason, combined = identify_outcome(rows, auxiliary["signal"], low, high)
-    plots = {}
-    for name, plot in images.items():
-        output = BytesIO()
-        plot.save(output, "PNG")
-        plots[name] = output.getvalue()
+    plots = {name: png_bytes(plot) for name, plot in images.items()}
     evidence.update(
         working_dimensions=working_size, face_status=face_status, diagnostics=auxiliary, models=rows,
         outcome=outcome, reason=reason, score=combined, elapsed_seconds=round(perf_counter() - start, 4),
