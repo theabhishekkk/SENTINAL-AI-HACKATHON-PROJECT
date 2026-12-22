@@ -1,0 +1,24 @@
+{# Gaps board: the case question, with both possibilities kept open (W02, W04, local build). #}
+<section class="panel pad" id="question">
+  <h2>Case question</h2>
+  {% if case.question %}<p>{{ case.question.question }}</p><p class="muted small">{{ case.question.actor }}</p>{% elif case.closed %}<p class="muted">Not written.</p>{% endif %}
+  <p class="muted small">Both possibilities stay open until the final decision:</p>
+  <ul class="plain small">{% for p in exam_possibilities %}<li>{{ p }}</li>{% endfor %}</ul>
+  {% if not case.closed %}
+  <details {{ 'open' if not case.question }}><summary>{{ 'Change the question' if case.question else 'Write the question' }}</summary>
+  <form id="question-form" class="form">
+    <label for="question-text">What must be checked, and why?</label>
+    <textarea id="question-text" name="question" rows="2" maxlength="1000" placeholder="For example: was the face in this profile photo replaced? It was used to open an account.">{{ case.question.question if case.question else '' }}</textarea>
+    <p class="form-error" hidden></p>
+    <button class="button start" type="submit">Save question</button>
+  </form></details>
+  <script>
+  document.getElementById('question-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const res = await api('POST', '/api/cases/{{ case.id }}/question', {question: e.target.question.value});
+    if (res.error) { showError(e.target, res.error); return; }
+    sessionStorage.setItem('sv-toast', 'Case question saved'); location.reload();
+  });
+  </script>
+  {% endif %}
+</section>

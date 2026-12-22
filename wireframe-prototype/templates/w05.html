@@ -1,0 +1,106 @@
+{% extends "base.html" %}
+{% from "_macros.html" import case_head with context %}
+{% block title %}Upload · {{ case.id }}{% endblock %}
+{% block head %}<script defer src="{{ url_for('static', filename='upload.js') }}"></script>{% endblock %}
+{% block main %}
+{% call case_head(case, case.total ~ ' evidence item' ~ ('s' if case.total != 1 else '') ~ '  ·  Status: ' ~ case.status) %}{% endcall %}
+<div class="heading">
+  <h2 class="page-h">Upload</h2>
+  <p id="upload-intro">Add one or more images. Each file is checked as soon as you add it, and the preview opens on this page.</p>
+</div>
+<p class="note-box error" id="save-error" role="alert" hidden></p>
+
+{% if requested %}
+<div class="request-banner" id="req-full">
+  <strong>Adding evidence requested for {{ requested.id|evid(case=case.id) }}  ·  requested {{ requested.at|when }}</strong>
+  {% if requested.needs %}<span>Asked for: {{ requested.needs|join('  ·  ') }}</span>{% endif %}
+  {% if requested.why %}<span>Why: “{{ requested.why }}”</span>{% endif %}
+</div>
+<div class="request-banner compact" id="req-compact" hidden>
+  Adding evidence requested for {{ requested.id|evid(case=case.id) }}{% if requested.needs %}  ·  Asked for: {{ requested.needs|join(', ')|lower }}{% endif %}{% if requested.why %}  ·  Why: {{ requested.why|truncate(60) }}{% endif %}
+</div>
+{% endif %}
+<div id="upload" data-mode="{{ mode or 'demo' }}" data-requested-for="{{ requested.id if requested else '' }}"
+     data-compare-id="{{ requested.id|evid(true) if requested else '' }}" data-compare-format="{{ requested.format if requested else '' }}"
+     data-compare-size="{{ requested.size if requested else '' }}" data-compare-dims="{{ (requested.width ~ ' × ' ~ requested.height) if requested and requested.width else '' }}" data-case="{{ case.id }}" data-back="{{ back }}" data-busy="{{ busy.case_id if busy else '' }}"
+     data-busy-progress="{{ (busy.done ~ ' of ' ~ busy.total) if busy else '' }}">
+  <!-- States 1 and 4: add images -->
+  <section id="add-view" class="panel pad">
+    <label class="dropzone" id="dropzone">
+      <input id="file-input" type="file" accept="image/*" multiple class="sr-only">
+      <span class="upload-icon" aria-hidden="true">↑</span>
+      <strong id="drop-title">Drag and drop images here</strong>
+      <span class="muted" id="drop-or">or</span>
+      <span class="button" id="browse">Browse files</span>
+      <span class="muted small" id="drop-hint">JPEG, PNG or WebP  ·  up to 20 MB each  ·  one or many images at once</span>
+    </label>
+    <div id="selected-table" hidden>
+      <h3 class="list-title">Selected images (<span id="sel-count">0</span>)</h3>
+      <table>
+        <thead><tr><th>Preview</th><th>File name</th><th>Size</th><th>Check</th><th>Actions</th></tr></thead>
+        <tbody id="sel-rows"></tbody>
+      </table>
+    </div>
+  </section>
+
+  <!-- States 2, 3 and 5: preview while files are checked, then confirm -->
+  <section id="preview-view" class="preview" hidden>
+    <div class="preview-main panel">
+      <div class="preview-stage" id="stage">
+        {% if requested %}<figure class="compare-side" id="compare-earlier" hidden>{% if requested.image_url %}<img class="zoomable" src="{{ requested.image_url }}" alt="{{ requested.id|evid(case=case.id) }}">{% else %}<div class="ph">{{ requested.name }}</div>{% endif %}<figcaption>{{ requested.id|evid(true) }}  ·  earlier</figcaption></figure>{% endif %}
+        <figure class="compare-side"><img id="preview-img" class="zoomable" alt=""><figcaption id="new-caption" hidden></figcaption></figure>
+      </div>
+      <div class="zoom-bar">
+        <span><button type="button" class="icon-btn" id="zoom-out" aria-label="Zoom out">−</button>
+          <span id="zoom-level">100%</span>
+          <button type="button" class="icon-btn" id="zoom-in" aria-label="Zoom in">+</button>
+          <button type="button" class="link-btn" id="zoom-fit">{{ 'Fit  ·  both images move together' if requested else 'Fit to window' }}</button></span>
+        <span class="muted" id="viewing"></span>
+      </div>
+    </div>
+    <aside class="panel pad file-details">
+      <h3 class="list-title" id="details-title">File details</h3>
+      <dl class="details">
+        <div><dt>File name</dt><dd id="file-name">—</dd></div>
+        <div><dt>Format</dt><dd id="file-type">—</dd></div>
+        <div><dt>Size</dt><dd id="file-size">—</dd></div>
+        <div><dt>Dimensions</dt><dd id="file-dims">—</dd></div>
+        <div><dt>Checks</dt><dd id="file-checks">—</dd></div>
+      </dl>
+      <p class="muted small reg-note">Evidence ID: assigned on confirm<br>SHA-256: computed on confirm<br>Original kept unchanged</p>
+      <div class="actions">
+        <button type="button" class="button" id="replace-file">Replace image</button>
+        <button type="button" class="button" id="remove-file">Remove</button>
+        <input id="replace-input" type="file" accept="image/*" class="sr-only">
+      </div>
+      <p class="muted small">Opening each image is optional</p>
+    </aside>
+    <div class="strip panel" id="strip" aria-label="Selected images"></div>
+  </section>
+
+  <div class="confirm-bar panel" id="confirm-bar">
+    <span id="summary" aria-live="polite">No images added yet</span>
+    <div class="actions">
+      <button type="button" class="button" id="back-to-add" hidden>Back to add images</button>
+      <button type="button" class="button" id="cancel">Cancel</button>
+      <button type="button" class="button primary" id="back-to-preview" hidden>Back to preview</button>
+      <button type="button" class="button primary" id="confirm" disabled>Confirm and start analysis</button>
+    </div>
+  </div>
+  <p class="muted small helper" id="helper"></p>
+</div>
+{% endblock %}
+
+{% block modal %}
+<div class="modal-backdrop" id="discard" hidden>
+  <div class="modal" role="dialog" aria-modal="true" aria-labelledby="discard-title">
+    <div class="modal-head"><h2 id="discard-title">Discard images?</h2><button type="button" class="close" id="discard-x" aria-label="Close">×</button></div>
+    <p class="muted">They haven't been added to {{ case.id }} yet, so nothing is saved. You go back to where you opened Upload.</p>
+    <ul class="discard-list" id="discard-list"></ul>
+    <div class="actions end">
+      <button type="button" class="button" id="keep-adding">Keep adding</button>
+      <button type="button" class="button primary" id="discard-go">Discard and go back</button>
+    </div>
+  </div>
+</div>
+{% endblock %}

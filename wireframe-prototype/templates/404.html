@@ -1,0 +1,13 @@
+{% extends "base.html" %}
+{% block title %}Page not found{% endblock %}
+{% block main %}
+<section class="not-found">
+  <img src="{{ url_for('static', filename='brand/logo.svg') }}" alt="" width="96" height="96">
+  <h1>Nothing to see here</h1>
+  <p class="muted">This page doesn't exist, or the case or evidence it points to was never created.</p>
+  <div class="actions">
+    <a class="button primary" href="{{ url_for('w01') }}">Go to Start</a>
+    <a class="button" href="{{ url_for('w01a') }}">All cases</a>
+  </div>
+</section>
+{% endblock %}

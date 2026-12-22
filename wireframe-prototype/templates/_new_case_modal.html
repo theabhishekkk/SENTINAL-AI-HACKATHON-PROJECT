@@ -1,0 +1,53 @@
+{# W03: the new case form, opened over W01 or W01a. Cancel returns to the screen underneath. #}
+{% set back = url_for('w01a') if screen == 'W01a' else url_for('w01') %}
+<div class="modal-backdrop" id="new-case">
+  <div class="modal" role="dialog" aria-modal="true" aria-labelledby="new-case-title">
+    <div class="modal-head"><h2 id="new-case-title">Create a new case</h2><a class="close" href="{{ back }}" data-cancel aria-label="Close">×</a></div>
+    <form id="new-case-form" class="form">
+      <label for="title">Case title (required)</label>
+      <input id="title" name="title" required maxlength="120" placeholder="Give this case a title" autofocus>
+      <label for="description">Description (optional)</label>
+      <textarea id="description" name="description" rows="3" maxlength="1000" placeholder="What is this case about?"></textarea>
+      {% if exam_possibilities is defined %}
+      <label for="question">What must be checked, and why? (optional now)</label>
+      <textarea id="question" name="question" rows="2" maxlength="1000" placeholder="For example: was the face in this photo replaced?"></textarea>
+      {% endif %}
+      <label>Case ID</label>
+      <p class="readonly">Assigned automatically when you create the case</p>
+      <label>Derived metadata</label>
+      <p class="readonly">Filled in once the case is created</p>
+      <p class="muted small">Title is required; Description is optional</p>
+      <p class="form-error" hidden></p>
+      <div class="actions">
+        <a class="button" href="{{ back }}" data-cancel>Cancel</a>
+        <button class="button primary" type="submit">Create case</button>
+      </div>
+    </form>
+  </div>
+</div>
+<div class="modal-backdrop" id="discard-case" hidden>
+  <div class="modal" role="dialog" aria-modal="true" aria-labelledby="discard-case-title">
+    <h2 id="discard-case-title">Discard this new case?</h2>
+    <p class="muted">Nothing is created and no Case ID is used.</p>
+    <div class="actions end">
+      <button type="button" class="button" id="keep-editing">Keep editing</button>
+      <a class="button primary" href="{{ back }}">Discard</a>
+    </div>
+  </div>
+</div>
+<script>
+(() => {
+  const f = document.getElementById('new-case-form');
+  const discard = document.getElementById('discard-case');
+  document.querySelectorAll('#new-case [data-cancel]').forEach((a) => a.addEventListener('click', (e) => {
+    if (f.title.value.trim() || f.description.value.trim() || (f.question && f.question.value.trim())) { e.preventDefault(); discard.hidden = false; }
+  }));
+  document.getElementById('keep-editing').onclick = () => { discard.hidden = true; f.title.focus(); };
+  f.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const res = await api('POST', '/api/cases', {title: f.title.value, description: f.description.value, question: f.question ? f.question.value : undefined});
+    if (res.error) { showError(f, res.error); return; }
+    location.href = res.url;
+  });
+})();
+</script>

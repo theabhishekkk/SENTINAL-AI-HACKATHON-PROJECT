@@ -1,0 +1,71 @@
+{% extends "base.html" %}
+{% block title %}Analysis status · {{ case.id }}{% endblock %}
+{% block main %}
+<div id="analysis" data-case="{{ case.id }}" data-state="{{ run.state if run else '' }}">
+  {% include "_analysis_panel.html" %}
+</div>
+{% endblock %}
+
+{% block modal %}
+<div class="modal-backdrop" id="leave-dialog" hidden>
+  <div class="modal" role="dialog" aria-modal="true" aria-labelledby="leave-title">
+    <div class="modal-head"><h2 id="leave-title">Leave {{ case.id }} while it is being analysed?</h2><button type="button" class="close" data-leave="stay" aria-label="Close">×</button></div>
+    <p class="muted" id="leave-text">Analysis is running. Choose what happens while you are away.</p>
+    <button type="button" class="choice" data-leave="keep" autofocus><strong>Keep running in the background</strong><small>Analysis continues. The status bar shows its progress on every screen.</small></button>
+    <button type="button" class="choice" data-leave="pause"><strong>Pause after this image</strong><small>The current image finishes, then analysis stops. Resume it on Analysis status.</small></button>
+    <div class="actions end"><button type="button" class="button" data-leave="stay">Stay here</button></div>
+  </div>
+</div>
+<script>
+(() => {
+  const box = document.getElementById('analysis');
+  const dialog = document.getElementById('leave-dialog');
+  let pendingHref = null;
+
+  async function refresh() {
+    const html = await fetch(location.pathname + '?partial=1' + (new URLSearchParams(location.search).get('run') ? '&run=' + new URLSearchParams(location.search).get('run') : ''), {cache: 'no-store'}).then((r) => r.text());
+    box.innerHTML = html;
+    const panel = box.querySelector('[data-run-state]');
+    box.dataset.state = panel ? panel.dataset.runState : '';
+  }
+  setInterval(() => { if (['queued', 'running', 'paused', 'waiting'].includes(box.dataset.state)) refresh(); }, 1200);
+
+  box.addEventListener('click', async (e) => {
+    const r = e.target.closest('[data-retry]');          // Q8: Retry a failed image, back to the end of the queue
+    if (r) {
+      r.disabled = true;
+      const res = await api('POST', `/api/evidence/${r.dataset.retry}/retry`);
+      toast(res.error || 'Retry: the image is back at the end of the queue');
+      box.dataset.state = 'running';
+      refresh();
+      return;
+    }
+    const b = e.target.closest('[data-run-action]');
+    if (!b) return;
+    b.disabled = true;
+    const res = await api('POST', `/api/cases/${box.dataset.case}/run/${b.dataset.runAction}`);
+    if (res.error) toast(res.error);
+    refresh();
+  });
+
+  // W07a: leaving the case (All cases, the Sentinel Vision name) while it runs asks first.
+  // Moving between screens of the same case does not.
+  document.addEventListener('click', (e) => {
+    const a = e.target.closest('a[data-leaves-case]');
+    if (!a || box.dataset.state !== 'running') return;
+    e.preventDefault();
+    pendingHref = a.href;
+    const p = box.querySelector('[data-progress]');
+    document.getElementById('leave-text').textContent = `Analysis is running: ${p ? p.dataset.progress : ''} images done. Choose what happens while you are away.`;
+    dialog.hidden = false;
+  });
+  dialog.addEventListener('click', async (e) => {
+    const t = e.target.closest('[data-leave]');
+    if (!t) return;
+    if (t.dataset.leave === 'stay') { dialog.hidden = true; return; }
+    await api('POST', `/api/cases/${box.dataset.case}/run/${t.dataset.leave}`);
+    location.href = pendingHref;
+  });
+})();
+</script>
+{% endblock %}

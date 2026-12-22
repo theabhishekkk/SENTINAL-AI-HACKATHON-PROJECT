@@ -1,0 +1,6 @@
+state.local.json
+build/
+*.zip
+__pycache__/
+.venv/
+data/

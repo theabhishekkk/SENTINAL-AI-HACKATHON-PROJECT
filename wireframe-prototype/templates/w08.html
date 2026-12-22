@@ -1,0 +1,232 @@
+{% extends "base.html" %}
+{% from "_macros.html" import case_head with context %}
+{% block title %}Review results · {{ case.id }}{% endblock %}
+{% block main %}
+{% if not selected %}
+  {% call case_head(case, case.total ~ ' evidence items  ·  nothing analysed yet') %}{% endcall %}
+  <section class="panel pad empty-dashboard">
+    <h2>Nothing to review yet</h2>
+    <p class="muted">Results appear here once images have been analysed.</p>
+    <a class="button primary" href="{{ url_for('w06', cid=case.id) }}">Analysis status</a>
+  </section>
+{% else %}
+  {% set r = selected.result %}
+  {% set failed = selected.status == 'failed' %}
+  {# Images in this case with no decision saved in this case (BU-01). #}
+  {% set undecided = case.undecided if case.undecided is defined else (case.evidence|rejectattr('decision')|list) %}
+  {% set elabel = selected.id|evid(case=selected.case_id) %}
+  <a class="back" href="{{ url_for('w02', cid=case.id) }}">&lt; Case dashboard</a>
+  <div class="case-head">
+    <div class="case-head-main">
+      <h1>{{ selected.name }}</h1>
+      {% set earlier = (case.evidence|selectattr('id', 'equalto', selected.requested_for)|list|first) if selected.requested_for else none %}
+      <p class="muted">{{ elabel }}  ·
+        {%- if selected.inherited %} inherited from {{ selected.case_id }}  ·  image {{ position.index }} of {{ position.total }} in {{ case.id }}
+        {%- else %}{% if earlier %} added for the {{ earlier.id|evid(true) }} request  ·{% endif %} image {{ position.index }} of {{ position.total }} in this case{% endif %}</p>
+    </div>
+    <div class="actions">
+      <a class="button" href="{{ url_for('report_print', cid=case.id) }}" target="_blank" rel="noopener">Download PDF</a>
+      <a class="button" href="/api/evidence/{{ selected.id }}/report">Download JSON</a>
+    </div>
+  </div>
+
+  <div class="review-layout">
+    <div class="review-main">
+      {% if failed %}
+      {# Q8 (BU-02): a failed image keeps its cause and has no outcome; Retry puts it back at the end of the queue. #}
+      <section class="panel outcome-panel failed">
+        <div>
+          <p class="tag">Screening outcome</p>
+          <h2>Screening failed: {{ selected.failure or 'the models could not read this image' }}</h2>
+          <p>No outcome is saved for this image.</p>
+        </div>
+        {% if not case.closed and not selected.inherited %}<div class="outcome-meta"><button type="button" class="button" data-retry="{{ selected.id }}">Retry</button></div>{% endif %}
+      </section>
+      {% else %}
+      <section class="panel outcome-panel {{ outcome_class(r.outcome) }}">
+        <div>
+          <p class="tag">Screening outcome</p>
+          <h2>{{ r.outcome }}</h2>
+          <p>{{ r.why }}</p>
+          {% if r.limitations %}<ul class="plain small">{% for l in r.limitations %}<li>{{ l }}</li>{% endfor %}</ul>{% endif %}
+        </div>
+        {% if selected.exam is defined %}<div class="outcome-meta"><span>Models</span><strong>{{ 'Agree' if r.agree else 'Disagree' }}</strong><span>Scan time  {{ r.scan_time }} s</span></div>
+        {% else %}<div class="outcome-meta"><span>Combined score</span><strong>{{ r.combined }} / 100</strong><span>Scan time  {{ r.scan_time }} s</span></div>{% endif %}
+      </section>
+      {% endif %}
+
+      {% if r and earlier and earlier.result %}
+      {% set er = earlier.result %}
+      <section class="panel pad compare-panel">
+        <h2>Compared with {{ earlier.id|evid(true) }}{% if earlier.request %} (requested {{ earlier.request.at|when }}){% endif %}</h2>
+        <div class="compare-grid">
+          <div class="compare-tiles">
+            <figure>{% if mode == "local" and earlier.image_url %}<img class="tile" src="{{ earlier.image_url }}" alt="{{ earlier.id|evid }}">{% else %}<div class="ph">{{ earlier.name }}</div>{% endif %}<figcaption>{{ earlier.id|evid(true) }}  ·  earlier</figcaption></figure>
+            <figure>{% if mode == "local" and selected.image_url %}<img class="tile" src="{{ selected.image_url }}" alt="{{ elabel }}">{% else %}<div class="ph">{{ selected.name }}</div>{% endif %}<figcaption>{{ selected.id|evid(true) }}  ·  this image</figcaption></figure>
+            <a href="{{ url_for('w08', cid=case.id, e=earlier.id) }}">Open {{ earlier.id|evid(true) }}  →</a>
+          </div>
+          <dl class="compare-rows">
+            <div><dt>Outcome</dt><dd>{{ er.outcome }}  →  {{ r.outcome }}</dd></div>
+            {% if r.value is defined %}<div><dt>Combined value (0 to 1)</dt><dd>{{ er.value|pct }}  →  {{ r.value|pct }}</dd></div>{% else %}<div><dt>Combined score</dt><dd>{{ er.combined }}  →  {{ r.combined }} / 100</dd></div>{% endif %}
+            <div><dt>Models agree</dt><dd>{{ 'Yes' if er.agree else 'No' }}  →  {{ 'Yes' if r.agree else 'No' }}</dd></div>
+            <div><dt>Image quality</dt><dd>{% if r.quality and er.quality %}{{ 'Good enough' if er.quality.suitable_for_decisive else 'Not good enough' }}  →  {{ 'Good enough' if r.quality.suitable_for_decisive else 'Not good enough' }}{% else %}Not measured yet{% endif %}</dd></div>
+          </dl>
+        </div>
+        <p class="muted small">{{ earlier.id|evid(true) }} keeps its own result and decision.</p>
+      </section>
+      {% endif %}
+
+      <section class="panel pad">
+        <h2>Image diagnostics</h2>
+        {% if failed %}
+          <p class="muted">No results: screening failed for this image.<br>Retry puts it back at the end of the queue.<br>You can still record a decision on it.</p>
+        {% else %}
+        <div class="image-grid four">
+          <figure>{% if mode == "local" and selected.image_url %}<img class="tile" src="{{ selected.image_url }}" alt="{{ selected.name }}">{% else %}<div class="ph">{{ selected.name }}</div>{% endif %}<figcaption>Original</figcaption></figure>
+          {% set plots = r.plots or {} %}
+          <figure>{% if plots.face %}<img class="tile" src="{{ plots.face }}" alt="Face crop">{% else %}<div class="ph face">{{ 'Face region' if r.face_found else 'No face found' }}</div>{% endif %}<figcaption>Face crop</figcaption></figure>
+          <figure>{% if plots.ela %}<a href="{{ plots.ela }}" target="_blank" rel="noopener"><img class="tile" src="{{ plots.ela }}" alt="Compression (ELA) view"></a>{% else %}<div class="ph heat">ELA {{ r.ela }}</div>{% endif %}<figcaption>Diagnostic A · compression (ELA){% if plots.ela %} · {{ r.ela }}{% endif %}</figcaption></figure>
+          <figure>{% if plots.noise %}<a href="{{ plots.noise }}" target="_blank" rel="noopener"><img class="tile" src="{{ plots.noise }}" alt="Noise residual view"></a>{% else %}<div class="ph noise">Noise {{ r.noise }}</div>{% endif %}<figcaption>Diagnostic B · noise residual{% if plots.noise %} · {{ r.noise }}{% endif %}</figcaption></figure>
+        </div>
+        {% if plots.fft %}<p class="muted small"><a href="{{ plots.fft }}" target="_blank" rel="noopener">Open the frequency spectrum (FFT)</a>  ·  shown for inspection, not scored</p>{% endif %}
+        {% endif %}
+      </section>
+
+      {% if selected.exam is defined %}{% include "_exam_main.html" %}{% endif %}
+
+      <section class="panel pad">
+        <h2>AI model predictions</h2>
+        {% if failed %}
+          <p class="muted">No predictions: screening failed for this image.</p>
+        {% else %}
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Model</th><th>Full</th><th>Face</th><th>Mirror</th><th>Weighted</th><th>Vote</th></tr></thead>
+            <tbody>
+              {% for m in r.models %}
+                <tr><th>{{ m.name }}<small>{{ m.repo }}</small></th><td>{{ m.views.full|pct }}</td><td>{{ m.views.face|pct }}</td>
+                  <td>{{ m.views.mirror|pct }}</td><td>{{ m.weighted|pct }}</td><td>{{ m.vote }}</td></tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+        <p class="muted small">Agreement: models {{ 'agree' if r.agree else 'disagree' }}{% if r.spread is defined and r.spread is not none %} (spread {{ '%.2f'|format(r.spread) }}){% endif %}  ·  views weighted 50 / 30 / 20 (full, face, mirror)  ·  {{ 'not yet tested on labelled images' if simulated is defined and not simulated else 'sample numbers until tested' }}</p>
+        {% if r.value is defined %}<p class="muted small">Combined value {{ r.value|pct }}. Values run from 0 to 1 and are not probabilities.{% if not simulated %} When the face is small in the photo, SigLIP2 counts mostly the face view.{% endif %}</p>{% endif %}
+        {% endif %}
+      </section>
+    </div>
+
+    <aside class="review-side">
+      <section class="panel pad decision-panel">
+        <h2>Decision on this image{% if selected.inherited %} in {{ case.id }}{% endif %}</h2>
+        {% if selected.origin_decision %}
+          <p class="muted small">In {{ selected.origin_decision.case_id }}: {{ selected.origin_decision.value }} ({{ selected.origin_decision.at|when }})</p>
+        {% endif %}
+        {% if case.closed %}
+          <p>{{ selected.decision.value if selected.decision else 'No decision recorded' }}</p>
+          <p class="muted small">The case is closed. Reopen it from the case dashboard to change anything.</p>
+        {% else %}
+        <form id="decision-form" class="form" data-eid="{{ selected.id }}" data-case="{{ case.id }}">
+          {% set dv = selected.decision.value if selected.decision else '' %}
+          {% for v in ['No Further Action', 'Refer for examination', 'Additional evidence requested'] %}
+            <label class="decision"><input type="radio" name="value" value="{{ v }}" {{ 'checked' if dv == v }}> {{ v }}</label>
+          {% endfor %}
+          <label for="note" class="note-label">Observations and notes</label>
+          <textarea id="note" name="note" rows="4">{{ selected.decision.note if selected.decision else '' }}</textarea>
+          <p class="form-error" hidden></p>
+          <div class="row-between">
+            <button class="button primary" type="submit">Save decision</button>
+            <span class="muted small">{{ undecided|length }} of {{ position.total }} still need a decision</span>
+          </div>
+        </form>
+        {% endif %}
+      </section>
+      {% if selected.exam is defined %}{% include "_exam_side.html" %}{% endif %}
+      <section class="panel pad">
+        <h2>Evidence details</h2>
+        <dl class="details">
+          <div><dt>Received  ·  image size</dt><dd>{{ selected.added_at|when }}  ·  {{ selected.size|size }}{% if selected.width %}  ·  {{ selected.width }} × {{ selected.height }} px{% endif %}</dd></div>
+          <div><dt>Original SHA-256</dt><dd class="mono hash">{{ selected.sha256 }}</dd></div>
+          <div><dt>EXIF  ·  metadata warnings</dt><dd>{{ r.exif if r else (selected.exif or 'Not read') }}</dd></div>
+          {% if r and r.quality %}{% set q = r.quality %}<div><dt>Photo quality</dt><dd>{{ 'Good enough for a firm result' if q.suitable_for_decisive else 'Not good enough for a firm result: ask for the original' }}<br><span class="muted small">Sharpness {{ q.blur_laplacian }}  ·  brightness {{ q.brightness_mean }}  ·  contrast {{ q.contrast_std }}  ·  {{ q.bits_per_pixel }} bits per pixel  ·  {{ q.face.face_count }} face{{ 's' if q.face.face_count != 1 }}</span></dd></div>{% endif %}
+        </dl>
+      </section>
+    </aside>
+  </div>
+
+  <div class="actions-bar between">
+    <div class="actions">
+      {% if prev %}<a class="button" href="{{ url_for('w08', cid=case.id, e=prev.id) }}">&lt; Previous image</a>{% endif %}
+      {% if next %}<a class="button" href="{{ url_for('w08', cid=case.id, e=next.id) }}">Next image &gt;</a>{% endif %}
+    </div>
+    {% if not case.closed %}
+    <div class="actions">
+      <a class="button primary" href="{{ url_for('w08', cid=case.id, e=selected.id, finalise=1) }}">Finalise case</a>
+      <a class="button" href="{{ url_for('w05', cid=case.id, back=url_for('w08', cid=case.id, e=selected.id)) }}">Add more images</a>
+    </div>
+    {% endif %}
+  </div>
+
+  {% if finalise %}
+  {# BU-01: Finalise case is its own action. No Further Action needs every image decided; Refer for examination can be
+     chosen earlier, and images left undecided read "Not reviewed before referral" in the report. #}
+  <div class="modal-backdrop">
+    <div class="modal" role="dialog" aria-modal="true" aria-labelledby="final-title">
+      <div class="modal-head"><h2 id="final-title">Finalise case {{ case.id }}</h2><a class="close" href="{{ url_for('w08', cid=case.id, e=selected.id) }}" aria-label="Close">×</a></div>
+      <form id="finalise-form" class="form">
+        <fieldset>
+          <legend>Final decision</legend>
+          <label class="decision{% if undecided %} disabled{% endif %}"><input type="radio" name="final" value="No Further Action" {{ 'disabled' if undecided }}> No Further Action</label>
+          {% if undecided %}
+            <div class="muted small sub-choice">
+              <p>Not available yet: {{ undecided|length }} image{{ 's' if undecided|length != 1 }} still need{{ 's' if undecided|length == 1 }} a decision.</p>
+              <ul class="plain">{% for u in undecided %}<li><a href="{{ url_for('w08', cid=case.id, e=u.id) }}">Go to {{ u.id|evid(true, case=u.case_id) if not u.inherited else u.id|evid(case=u.case_id) }} &gt;</a>{% if u.decision %}  ·  waiting for additional evidence{% endif %}</li>{% endfor %}</ul>
+            </div>
+          {% endif %}
+          <label class="decision"><input type="radio" name="final" value="Refer for examination"> Refer for examination</label>
+          {% if undecided %}<p class="muted small sub-choice">Images without a decision will read Not reviewed before referral.</p>{% endif %}
+        </fieldset>
+        <label for="final-note" class="note-label">Observations and notes</label>
+        <textarea id="final-note" name="note" rows="3"></textarea>
+        <p class="form-error" hidden></p>
+        <p class="muted small">Recording closes the case. It can be reopened from the case dashboard.</p>
+        <div class="actions">
+          <a class="button" href="{{ url_for('w08', cid=case.id, e=selected.id) }}">Cancel</a>
+          <button class="button primary" type="submit">Record final decision</button>
+        </div>
+      </form>
+    </div>
+  </div>
+  {% endif %}
+<script>
+(() => {
+  const f = document.getElementById('decision-form');
+  if (f) f.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    if (!f.value.value) { showError(f, 'Choose a decision.'); return; }
+    const res = await api('POST', `/api/evidence/${f.dataset.eid}/decision`, {value: f.value.value, note: f.note.value, case: f.dataset.case});
+    if (res.error) { showError(f, res.error); return; }
+    sessionStorage.setItem('sv-toast', f.value.value === 'Additional evidence requested' ? 'Decision saved: Additional evidence requested'
+      : `Decision saved${res.remaining ? `  ·  ${res.remaining} image${res.remaining === 1 ? '' : 's'} still need${res.remaining === 1 ? 's' : ''} a decision` : '  ·  every image has a decision'}`);
+    location.href = res.url;
+  });
+  document.querySelectorAll('[data-retry]').forEach((b) => b.addEventListener('click', async () => {
+    b.disabled = true;
+    const res = await api('POST', `/api/evidence/${b.dataset.retry}/retry`);
+    if (res.error) { toast(res.error); b.disabled = false; return; }
+    sessionStorage.setItem('sv-toast', 'Retry: the image is back at the end of the queue');
+    location.href = res.url;
+  }));
+  const ff = document.getElementById('finalise-form');
+  if (ff) ff.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    if (!ff.final.value) { showError(ff, 'Choose a final decision.'); return; }
+    const res = await api('POST', '/api/cases/{{ case.id }}/close', {final_decision: ff.final.value, note: ff.note.value});
+    if (res.error) { showError(ff, res.error); return; }
+    sessionStorage.setItem('sv-toast', 'Final decision recorded. Case closed');
+    location.href = res.url;
+  });
+})();
+</script>
+{% endif %}
+{% endblock %}

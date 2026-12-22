@@ -1,0 +1,33 @@
+{# Gaps board: a second person agrees or disagrees with the saved decision (W08, local build). #}
+{% set rv = selected.exam.review %}
+<section class="panel pad" id="second-review">
+  <h2>Second review</h2>
+  {% if rv %}
+    <p><strong>{{ rv.verdict }}</strong> with “{{ rv.decision }}”<br><span class="muted small">{{ rv.reviewer }} reviewed {{ rv.investigator }}'s decision{% if not rv.current %}. The decision has changed since, so it needs a new review{% endif %}.</span></p>
+    {% if rv.note %}<blockquote>{{ rv.note }}</blockquote>{% endif %}
+  {% elif not selected.decision %}<p class="muted small">Available after the investigator saves a decision.</p>
+  {% elif case.closed %}<p class="muted small">No second review was recorded.</p>{% endif %}
+  {% if selected.decision and not case.closed %}
+  <details {{ 'open' if not rv or not rv.current }}><summary>{{ 'Add another review' if rv and rv.current else 'Record a second review' }}</summary>
+  <form id="review-form" class="form">
+    <label for="reviewer">Second reviewer's name</label>
+    <input id="reviewer" name="reviewer" maxlength="80" autocomplete="off">
+    {% for v in ['Agree', 'Disagree'] %}<label class="decision"><input type="radio" name="verdict" value="{{ v }}"> {{ v }} with “{{ selected.decision.value }}”</label>{% endfor %}
+    <label for="review-note">Reasons (needed to disagree)</label>
+    <textarea id="review-note" name="note" rows="3"></textarea>
+    <p class="form-error" hidden></p>
+    <button class="button" type="submit">Save second review</button>
+    <p class="muted small">Must be another person. The app has no sign-in, so the name is recorded as typed.</p>
+  </form></details>
+  <script>
+  document.getElementById('review-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const f = e.target;
+    const res = await api('POST', '/api/evidence/{{ selected.id }}/review', {case: '{{ case.id }}', reviewer: f.reviewer.value, verdict: f.verdict.value, note: f.note.value});
+    if (res.error) { showError(f, res.error); return; }
+    sessionStorage.setItem('sv-toast', 'Second review saved');
+    location.hash = 'second-review'; location.reload();
+  });
+  </script>
+  {% endif %}
+</section>

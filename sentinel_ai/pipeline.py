@@ -78,20 +78,20 @@ class SentinelEngine:
 
     def analyze(
         self,
-        original_path: str | Path,
+        original: str | Path | bytes,
         artifact_dir: Optional[str | Path] = None,
         on_stage: Optional[StageCallback] = None,
     ) -> AnalysisResult:
         """
         End-to-end 7-stage local forensic screening on one still image.
-        Never modifies original_path.
+        Takes a path or the original bytes, and never modifies the original.
         """
         t_start = time.perf_counter()
         runtime_loc = f"local_{self.device}"
 
         # 1. Preprocess & intake validation (original bytes)
         self._emit(on_stage, "preprocess", "running", "Hashing original bytes and validating image file...")
-        intake, raw_bytes, original_img = validate_and_load_original(original_path, self.config)
+        intake, raw_bytes, original_img = validate_and_load_original(original, self.config)
         if not intake.valid or raw_bytes is None or original_img is None:
             self._emit(on_stage, "preprocess", "failed", "; ".join(intake.errors))
             return AnalysisResult(

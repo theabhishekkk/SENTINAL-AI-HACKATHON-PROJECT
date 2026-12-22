@@ -17,6 +17,10 @@ def prepare_working_copy(original_img: Image.Image) -> Tuple[Image.Image, bool]:
     exif = original_img.getexif()
     orientation = exif.get(274, 1) if exif else 1
     transposed = ImageOps.exif_transpose(original_img)
+    if transposed.has_transparency_data:
+        # Hidden colours under transparent pixels must not reach the models. Flatten on white.
+        rgba = transposed.convert("RGBA")
+        transposed = Image.alpha_composite(Image.new("RGBA", rgba.size, "white"), rgba)
     corrected = (orientation != 1) or (transposed.size != orig_size)
     return transposed.convert("RGB"), corrected
 
@@ -58,6 +62,25 @@ def _detect_faces_haar(rgb_np: np.ndarray) -> List[Tuple[int, int, int, int]]:
     return [(int(x), int(y), int(w), int(h)) for (x, y, w, h) in raw_boxes]
 
 
+def find_faces(working_rgb: Image.Image, config: EngineConfig) -> Tuple[List[Tuple[int, int, int, int]], str]:
+    """Every face found, largest first, with the detector's name."""
+    rgb_np = np.array(working_rgb)
+    yunet_path = Path(config.yunet_onnx_path) if config.yunet_onnx_path else None
+    if yunet_path and yunet_path.exists():
+        boxes, name = _detect_faces_yunet(rgb_np, yunet_path), "opencv_yunet"
+    else:
+        boxes, name = _detect_faces_haar(rgb_np), "opencv_haar_offline"
+    return sorted(boxes, key=lambda b: b[2] * b[3], reverse=True), name
+
+
+def crop_face(working_rgb: Image.Image, box: Tuple[int, int, int, int]) -> Image.Image:
+    """The face with a 15% margin on each side."""
+    x, y, bw, bh = box
+    pad_x, pad_y = int(bw * 0.15), int(bh * 0.15)
+    return working_rgb.crop((max(0, x - pad_x), max(0, y - pad_y),
+                             min(working_rgb.width, x + bw + pad_x), min(working_rgb.height, y + bh + pad_y)))
+
+
 def detect_face(
     working_rgb: Image.Image,
     config: EngineConfig,
@@ -66,17 +89,8 @@ def detect_face(
     Detects faces on the working copy.
     CRITICAL: Never returns a center crop when no suitable face is found.
     """
-    rgb_np = np.array(working_rgb)
-    h, w = rgb_np.shape[:2]
-    total_area = float(w * h)
-
-    yunet_path = Path(config.yunet_onnx_path) if config.yunet_onnx_path else None
-    if yunet_path and yunet_path.exists():
-        boxes = _detect_faces_yunet(rgb_np, yunet_path)
-        detector_name = "opencv_yunet"
-    else:
-        boxes = _detect_faces_haar(rgb_np)
-        detector_name = "opencv_haar_offline"
+    total_area = float(working_rgb.width * working_rgb.height)
+    boxes, detector_name = find_faces(working_rgb, config)
 
     if not boxes:
         return (
@@ -93,8 +107,6 @@ def detect_face(
             None,
         )
 
-    # Sort by largest area first
-    boxes.sort(key=lambda b: b[2] * b[3], reverse=True)
     x, y, bw, bh = boxes[0]
     area_ratio = round((bw * bh) / total_area, 4)
     multiple = len(boxes) > 1
@@ -117,14 +129,7 @@ def detect_face(
             None,
         )
 
-    # Add 15% contextual margin around the detected face
-    pad_x = int(bw * 0.15)
-    pad_y = int(bh * 0.15)
-    x1 = max(0, x - pad_x)
-    y1 = max(0, y - pad_y)
-    x2 = min(w, x + bw + pad_x)
-    y2 = min(h, y + bh + pad_y)
-    face_crop = working_rgb.crop((x1, y1, x2, y2))
+    face_crop = crop_face(working_rgb, boxes[0])
 
     note = f"Selected largest face ({bw}x{bh}px)."
     if multiple:
@@ -189,10 +194,14 @@ def assess_image_quality(
         limitations.append(f"Overexposed image (mean brightness={brightness:.1f}/255).")
     if contrast < config.contrast_low:
         limitations.append(f"Very low contrast (std={contrast:.1f}).")
-    if bpp < config.recompression_bpp_low or (quant_indicator and quant_indicator.startswith("heavy_")):
-        limitations.append(
+    heavily_compressed = bpp < config.recompression_bpp_low or bool(
+        quant_indicator and quant_indicator.startswith("heavy_")
+    )
+    if heavily_compressed:
+        limitations.insert(
+            0,
             f"Heavy recompression suspected (bpp={bpp:.2f}, {quant_indicator or 'non-JPEG'}); "
-            "compression artifacts can distort AI and ELA signals."
+            "compression artifacts can distort AI and ELA signals.",
         )
     if not face_report.suitable_face_detected:
         limitations.append(face_report.note)
@@ -206,7 +215,8 @@ def assess_image_quality(
         or contrast < (config.contrast_low * 0.6)
     )
     face_ok = face_report.suitable_face_detected or (not config.require_face_for_decisive)
-    suitable_for_decisive = (not severe_quality_issue) and face_ok
+    compression_ok = not (heavily_compressed and config.heavy_compression_inconclusive)
+    suitable_for_decisive = (not severe_quality_issue) and face_ok and compression_ok
 
     report = QualityReport(
         width=w,

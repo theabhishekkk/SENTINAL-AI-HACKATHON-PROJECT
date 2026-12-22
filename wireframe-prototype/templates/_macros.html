@@ -1,0 +1,32 @@
+{# Case header on every case screen: "CASE-001 · Title", status chip, grey meta line, optional buttons on the right. #}
+{% macro case_head(case, meta, chip=None) %}
+<div class="case-head">
+  <div class="case-head-main">
+    <div class="case-head-title">
+      <h1>{{ case.id }}  ·  {{ case.title }}</h1>
+      <span class="chip {{ chip_class(chip or case.label) }}">{{ chip or case.label }}</span>
+    </div>
+    <p class="muted">{{ meta }}</p>
+  </div>
+  {% if caller %}<div class="actions">{{ caller() }}</div>{% endif %}
+</div>
+{% endmacro %}
+
+{# One row of the analysis list: Evidence ID, file name, the seven stage pills and status lines. #}
+{% macro stage_row(row, case) %}
+<li class="stage-row{% if row.ready %} ready{% endif %}">
+  <div class="stage-row-head">
+    <strong>{{ row.id|evid(true) }}  ·  {{ row.name }}</strong>
+    <span class="actions">
+      {% if row.failed and not case.closed %}<button type="button" class="button small" data-retry="{{ row.id }}">Retry</button>{% endif %}
+      {% if row.ready %}<a href="{{ url_for('w08', cid=case.id, e=row.id) }}">View results</a>{% endif %}
+    </span>
+  </div>
+  <ol class="pills">
+    {% for s in row.stages %}
+      <li class="pill {{ s.state }}">{{ {'done': '✓ ', 'running': '… ', 'skipped': '! ', 'failed': '✗ '}.get(s.state, '') }}{{ 'Skipped' if s.state == 'skipped' else s.name }}</li>
+    {% endfor %}
+  </ol>
+  {% for line in row.lines %}<p class="stage-line{% if line.startswith('Limitation') %} warn{% elif line.startswith('Failed') %} fail{% endif %}">{{ line }}</p>{% endfor %}
+</li>
+{% endmacro %}

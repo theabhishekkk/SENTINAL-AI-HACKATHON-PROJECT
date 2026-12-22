@@ -1,0 +1,66 @@
+{% extends "base.html" %}
+{% block title %}All cases{% endblock %}
+{% block main %}
+<div class="heading row">
+  <div>
+    <h1>All cases</h1>
+    <p>Every case on this device  ·  {{ all_total }} case{{ 's' if all_total != 1 }}</p>
+  </div>
+  <a class="button primary" href="{{ url_for('w01a', new=1) }}">Create new case</a>
+</div>
+<form class="toolbar" method="get" action="{{ url_for('w01a') }}" data-live="#cases-table">
+  <input type="hidden" name="status" value="{{ status }}">
+  <label class="sr-only" for="q">Search by Case ID or title</label>
+  <span class="search-box"><input id="q" name="q" type="search" value="{{ q }}" placeholder="Search by Case ID or title" autocomplete="off">
+    <a class="search-clear" href="{{ url_for('w01a', status=status, sort=sort) }}" aria-label="Clear search"{% if not q %} hidden{% endif %}>×</a></span>
+  <label for="sort">Sort:</label>
+  <select id="sort" name="sort" onchange="this.form.submit()">
+    <option value="updated" {{ 'selected' if sort == 'updated' }}>Last updated</option>
+    <option value="created" {{ 'selected' if sort == 'created' }}>Created</option>
+    <option value="id" {{ 'selected' if sort == 'id' }}>Case ID</option>
+  </select>
+</form>
+<div id="cases-table">
+{% if deleted is defined and deleted %}{% for d in deleted %}<p class="note-box">{{ d.id }} was deleted  ·  {{ d.at|when }}  ·  by {{ d.by }}  ·  its history is kept</p>{% endfor %}{% endif %}
+<nav class="filters" aria-label="Filter by status">
+  <a href="{{ url_for('w01a', q=q, sort=sort) }}" class="filter{% if not status %} active{% endif %}">All ({{ total }})</a>
+  {% for s in STATUSES %}
+    <a href="{{ url_for('w01a', q=q, sort=sort, status=s) }}" class="filter{% if status == s %} active{% endif %}">{{ s }} ({{ counts[s] }})</a>
+  {% endfor %}
+  {% if awaiting is defined %}<a href="{{ url_for('w01a', q=q, sort=sort, status='awaiting') }}" class="filter{% if status == 'awaiting' %} active{% endif %}">Awaiting Additional Evidence ({{ awaiting }})</a>{% endif %}
+</nav>
+<div class="panel table-wrap">
+  <table class="clickable">
+    <thead><tr><th>Case ID</th><th>Title</th><th>Status</th><th>Reviewed</th><th>Last updated</th></tr></thead>
+    <tbody>
+      {% for c in cases %}
+        <tr data-href="{{ url_for('w02', cid=c.id) }}" tabindex="0">
+          <th><a href="{{ url_for('w02', cid=c.id) }}">{{ c.id }}</a></th>
+          <td>{{ c.title }}{% if c.parent %}<small>Child of {{ c.parent }}</small>{% endif %}</td>
+          <td><span class="chip {{ chip_class(c.status) }}">{{ c.status }}</span></td>
+          <td>{{ c.reviewed }} of {{ c.total }}</td>
+          <td>{{ c.updated_at|when }}</td>
+        </tr>
+      {% else %}
+        <tr><td colspan="5" class="no-match">
+          {% if q %}
+            <strong>No {{ (status ~ ' ') if status }}case matches “{{ q }}”</strong>
+            <span class="muted">Try the Case ID, for example CASE-001 or just 1.</span>
+            <a class="button" href="{{ url_for('w01a', status=status, sort=sort) }}">Clear search</a>
+          {% else %}
+            {% set why = {'New': 'A case is New until its images are sent for analysis.',
+                          'Pending Analysis': 'A case appears here while its images wait for, or go through, screening.',
+                          'Pending Review': 'A case appears here once its images are screened and need your review.',
+                          'Closed': 'A case appears here once its final decision is recorded.'} %}
+            <strong>No {{ status }} cases</strong>
+            <span class="muted">{{ why.get(status, '') }}</span>
+            <a class="button" href="{{ url_for('w01a', sort=sort) }}">Show all cases</a>
+          {% endif %}
+        </td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+</div>
+{% endblock %}
+{% block modal %}{% if new_case %}{% include "_new_case_modal.html" %}{% endif %}{% endblock %}

@@ -1,0 +1,27 @@
+<p class="paper-title">Sentinel Vision  ·  Case report  ·  {{ case.id }}</p>
+<p class="paper-note">{{ 'Prototype report. The screening settings are not yet tested on labelled images.' if simulated is defined and not simulated else 'Prototype report with sample screening results. Not evidence.' }}</p>
+<h3>1. Case details</h3>
+<p>{{ case.id }}  ·  {{ case.title }}{% if case.description %}<br>{{ case.description }}{% endif %}<br>
+  Created {{ case.created_at|when }}  ·  Status {{ case.status }}{% if case.parent %}  ·  Child of {{ case.parent }}{% endif %}</p>
+{% if case.question is defined %}<p><strong>Question:</strong> {% if case.question %}{{ case.question.question }}<br>Possibilities compared: authentic, and not authentic.{% else %}not written{% endif %}</p>{% endif %}
+<h3>2. Evidence IDs ({{ case.id }} / EV-001) and hashes</h3>
+<table><thead><tr><th>Evidence ID</th><th>File</th><th>SHA-256</th></tr></thead><tbody>
+  {% for e in case.evidence %}<tr><td>{{ e.id|evid(case=e.case_id) }}</td><td>{{ e.name }}</td><td class="mono">{{ e.sha256 }}</td></tr>{% endfor %}
+</tbody></table>
+<h3>3. Findings and the decision on each image</h3>
+<table><thead><tr><th>Evidence ID</th><th>Outcome</th><th>{{ 'Models' if thresholds is defined else 'Combined score' }}</th><th>ELA / noise</th><th>Investigator decision</th></tr></thead><tbody>
+  {% set referred = case.closed and case.final_decision == 'Refer for examination' %}
+  {% for e in case.evidence %}<tr><td>{{ e.id|evid(case=e.case_id) }}</td>
+    <td>{{ e.result.outcome if e.result else ('Screening failed: ' ~ (e.failure or 'no outcome')) if e.status == 'failed' else 'Not analysed' }}</td><td>{% if thresholds is defined %}{{ ('Agree' if e.result.agree else 'Disagree') if e.result else '—' }}{% else %}{{ (e.result.combined ~ ' / 100') if e.result else '—' }}{% endif %}</td>
+    <td>{{ (e.result.ela ~ ' / ' ~ e.result.noise) if e.result else '—' }}</td><td>{{ e.decision.value if e.decision else ('Not reviewed before referral' if referred else 'Pending') }}</td></tr>{% endfor %}
+</tbody></table>
+{% if thresholds is not defined %}<p class="small">Models: {% for n, r, w in models %}{{ n }} ({{ r }}){{ ', ' if not loop.last }}{% endfor %}.</p>{% endif %}
+<h3>4. Metadata</h3>
+<ul>{% for e in case.evidence %}<li>{{ e.id|evid(case=e.case_id) }}: {{ e.size|size }}{% if e.width %}, {{ e.width }} × {{ e.height }} px{% endif %}{% if e.result %}, {{ e.result.exif }}{% endif %}</li>{% endfor %}</ul>
+<h3>5. Additional evidence history</h3>
+{% set asked = case.evidence|selectattr('request')|list %}
+{% if asked %}<ul>{% for e in asked %}<li>{{ e.id|evid(case=e.case_id) }}: {{ e.request.needs|join(', ') or 'requested' }}</li>{% endfor %}</ul>{% else %}<p>None requested.</p>{% endif %}
+<h3>6. Final decision</h3>
+<p>{% if case.closed %}{{ case.final_decision }}  ·  {{ case.decided_at|when }}{% if case.decided_by %}  ·  {{ case.decided_by }}{% endif %}{% if case.final_note %}<br>{{ case.final_note }}{% endif %}{% else %}Not recorded yet.{% endif %}</p>
+{% if case.notes %}<p>Case notes: {{ case.notes }}</p>{% endif %}
+{% if thresholds is defined %}{% include "_report_detail.html" %}{% endif %}

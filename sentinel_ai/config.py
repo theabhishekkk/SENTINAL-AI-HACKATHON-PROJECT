@@ -93,7 +93,7 @@ class EngineConfig:
     # Runtime & offline cache (M19)
     device: str = "auto"  # "auto" | "cuda" | "cpu"
     cache_dir: Optional[str] = str(MODEL_CACHE)
-    local_files_only: bool = False  # Set True for strict offline demo check
+    local_files_only: bool = True   # Offline. Only a model download (cli.py --prefetch) turns this off
     yunet_onnx_path: Optional[str] = str(MODEL_CACHE / "face_detection_yunet_2023mar.onnx")
 
     # Intake limits (M04 / Q2)
@@ -111,6 +111,7 @@ class EngineConfig:
     brightness_high: float = 230.0
     contrast_low: float = 18.0
     recompression_bpp_low: float = 0.65
+    heavy_compression_inconclusive: bool = True  # Proposal slide 4 and task 1.16
     require_face_for_decisive: bool = True  # Per M07: missing suitable face -> Inconclusive
 
     # Diagnostics (M09)

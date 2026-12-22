@@ -1,0 +1,61 @@
+{% extends "base.html" %}
+{% block title %}Start an investigation{% endblock %}
+{% block main %}
+<div class="heading">
+  <h1>Start an investigation</h1>
+  <p>{% if total %}Create a new case, or continue with an existing one.{% else %}No cases on this device yet. Create the first one to begin.{% endif %}</p>
+</div>
+<div class="entry-grid{% if not total %} single{% endif %}">
+  <section class="panel pad">
+    <h2>Create a new case</h2>
+    <p class="muted">Start a fresh case with a title and an optional description. The Case ID is assigned on create.</p>
+    <a class="button primary start" href="{{ url_for('w01', new=1) }}">+  New case</a>
+  </section>
+  {# Use an existing case appears only once at least one case exists (canvas, 22 Dec 2026). #}
+  {% if total %}
+  <section class="panel pad">
+    <h2>Use an existing case</h2>
+    <p class="muted">Open a case to see its evidence, decisions and records.</p>
+    <form class="search" action="{{ url_for('w01') }}" method="get" role="search" data-live="#case-results">
+      <label class="sr-only" for="q">Search all cases by Case ID or title</label>
+      <span class="search-box"><input id="q" name="q" type="search" value="{{ q }}" placeholder="Search all cases by Case ID or title" autocomplete="off">
+        <a class="search-clear" href="{{ url_for('w01') }}" aria-label="Clear search"{% if not q %} hidden{% endif %}>×</a></span>
+    </form>
+    <div id="case-results">
+    {% if results is not none %}
+      <h3 class="list-title">Results for “{{ q }}”  ·  {{ results|length }} case{{ 's' if results|length != 1 }}</h3>
+      {% set shown = results %}
+    {% else %}
+      <h3 class="list-title">Recent cases  ·  latest activity first</h3>
+      {% set shown = recent %}
+    {% endif %}
+    {% if deleted is defined and deleted %}
+      <ul class="case-list">{% for d in deleted %}<li class="no-match"><strong>{{ d.id }} was deleted</strong><span class="muted">{{ d.at|when }}  ·  by {{ d.by }}  ·  its history is kept</span></li>{% endfor %}</ul>
+    {% endif %}
+    <ul class="case-list">
+      {% for c in shown %}
+        <li>
+          <a href="{{ url_for('w02', cid=c.id) }}">
+            <strong>{{ c.id }}  ·  {{ c.title }}</strong>
+            <span class="muted small">Updated {{ c.updated_at|when }}  ·  {{ c.total }} evidence  ·  {{ c.status }}{% if c.parent %}  ·  Child of {{ c.parent }}{% endif %}</span>
+          </a>
+        </li>
+      {% else %}
+        {% if q and not (deleted is defined and deleted) %}
+        <li class="no-match">
+          <strong>No case matches “{{ q }}”</strong>
+          <span class="muted">Try the Case ID, for example CASE-001 or just 1.</span>
+          <a class="button" href="{{ url_for('w01') }}">Clear search</a>
+        </li>
+        {% else %}
+        <li class="empty">No cases yet. Start a new case to begin.</li>
+        {% endif %}
+      {% endfor %}
+    </ul>
+    </div>
+    <a class="button view-all" href="{{ url_for('w01a') }}">View all cases ({{ total }})  →</a>
+  </section>
+  {% endif %}
+</div>
+{% endblock %}
+{% block modal %}{% if new_case %}{% include "_new_case_modal.html" %}{% endif %}{% endblock %}

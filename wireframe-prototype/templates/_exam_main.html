@@ -1,0 +1,112 @@
+{# Gaps board: evidence for and against, file and pixel checks, each face, copies and the scene checklist (W08, local build). #}
+{% set x = selected.exam %}
+<section class="panel pad" id="points">
+  <h2>Evidence for and against</h2>
+  {% if case.question %}<p class="question"><span class="muted small">Question</span> {{ case.question.question }}</p>{% endif %}
+  <div class="two-col points">
+    <div><h3 class="list-title">Fits “not authentic” ({{ x.points.altered|length }})</h3>
+      {% if x.points.altered %}<ul class="plain">{% for p in x.points.altered %}<li><b>{{ p.from }}</b> {{ p.text }}</li>{% endfor %}</ul>{% else %}<p class="muted small">Nothing recorded.</p>{% endif %}</div>
+    <div><h3 class="list-title">Fits “authentic” ({{ x.points.authentic|length }})</h3>
+      {% if x.points.authentic %}<ul class="plain">{% for p in x.points.authentic %}<li><b>{{ p.from }}</b> {{ p.text }}</li>{% endfor %}</ul>{% else %}<p class="muted small">Nothing recorded.</p>{% endif %}</div>
+  </div>
+  {% if x.points.check %}<h3 class="list-title">Needs a closer look ({{ x.points.check|length }})</h3>
+  <ul class="plain">{% for p in x.points.check %}<li><b>{{ p.from }}</b> {{ p.text }}</li>{% endfor %}</ul>{% endif %}
+  <details class="more"><summary>Cannot be settled from the photo alone</summary>
+    <ul class="plain">{% for n in x.needs_outside %}<li><b>{{ n.title }}</b> {{ n.text }}</li>{% endfor %}</ul></details>
+  <p class="muted small">The lists are not added up. A long list is not stronger than a short one: you weigh the points.</p>
+</section>
+
+{% if x.faces %}
+<section class="panel pad" id="faces">
+  <h2>Other faces in this photo</h2>
+  <div class="face-row">
+    {% for f in x.faces %}<figure>{% if r and r.plots['face_' ~ f.face] %}<img class="tile" src="{{ r.plots['face_' ~ f.face] }}" alt="Face {{ f.face }}">{% endif %}
+      <figcaption>Face {{ f.face }}  ·  {{ f.vote }}{% if f.value is not none %}  ·  {{ '%.2f'|format(f.value) }}{% endif %}</figcaption></figure>{% endfor %}
+  </div>
+  <p class="muted small">Each face was checked on its own. These values are not part of the main result, but a signal here makes a “No strong signal” photo Inconclusive.</p>
+</section>
+{% endif %}
+
+<section class="panel pad" id="file-history">
+  <h2>File and pixel checks</h2>
+  <ul class="checks">
+    {% for f in x.checks %}<li class="{{ f.state }}"><span class="check-state">{{ {'look': 'Look closer', 'info': 'Recorded', 'none': 'Nothing found', 'unknown': 'Not checked'}[f.state] }}</span>
+      <div><strong>{{ f.title }}</strong><p>{{ f.text }}</p></div></li>{% endfor %}
+  </ul>
+  {% set views = [('thumbnail', 'Hidden thumbnail'), ('copied', 'Copied areas'), ('noise_map', 'Grain map (brighter = more grain)')] %}
+  {% set shown = selected.plots or {} %}
+  {% if shown.thumbnail or shown.copied or shown.noise_map %}
+  <div class="image-grid three">{% for key, title in views %}{% if shown[key] %}
+    <figure><a href="{{ shown[key] }}" target="_blank" rel="noopener"><img class="tile" src="{{ shown[key] }}" alt="{{ title }}"></a><figcaption>{{ title }}</figcaption></figure>{% endif %}{% endfor %}</div>
+  {% endif %}
+  <p class="muted small">These checks never change the screening outcome. “Nothing found” proves nothing: apps often remove this information.</p>
+</section>
+
+{% if x.copies %}
+<section class="panel pad" id="copies">
+  <h2>Looks like another image in this case</h2>
+  {% for c in x.copies %}
+  <div class="copy">
+    <div class="compare-tiles">
+      <figure><img class="tile" src="{{ selected.image_url }}" alt="This image"><figcaption>{{ selected.id|evid(true) }}  ·  this image</figcaption></figure>
+      <figure><img class="tile" src="{{ url_for('evidence_image', eid=c.id) }}" alt="{{ c.name }}"><figcaption><a href="{{ url_for('w08', cid=case.id, e=c.id) }}">{{ c.id|evid(true) if c.case_id == case.id else c.id|evid }}</a>  ·  {{ c.name }}</figcaption></figure>
+      <figure class="wide"><img class="tile" loading="lazy" src="{{ url_for('evidence_difference', eid=selected.id, other=c.id) }}" alt="Picture difference"><figcaption>Difference, made 6 times brighter. Plain resaving also leaves faint edges.</figcaption></figure>
+    </div>
+    <div>
+      <table><thead><tr><th></th><th>This image</th><th>{{ c.id|evid(true) }}</th></tr></thead><tbody>
+        {% for w in c.rows %}<tr{% if not w.same %} class="differs"{% endif %}><th>{{ w.what }}</th><td>{{ w.this }}</td><td>{{ w.other }}</td></tr>{% endfor %}
+      </tbody></table>
+      {% if c.answer %}<p>{{ c.answer.answer }}  ·  {{ c.answer.actor }}</p>{% else %}<p class="muted small">Suggested by the app from the picture's shape. Not confirmed.</p>{% endif %}
+      {% if not case.closed %}<div class="actions" data-copy="{{ c.id }}"><button type="button" class="button small" data-answer="Same photo">Same photo</button><button type="button" class="button small" data-answer="Different photo">Different photo</button></div>{% endif %}
+    </div>
+  </div>
+  {% endfor %}
+  <p class="muted small">Neither image's result changes. The app does not guess which copy came first.</p>
+</section>
+{% endif %}
+
+<section class="panel pad" id="checklist">
+  <div class="row-between"><h2>Scene checklist</h2><span class="muted small">{{ x.answered }} of {{ x.questions }} answered{% if x.checklist_by %}  ·  {{ x.checklist_by }}, {{ x.checklist_at }}{% endif %}</span></div>
+  <p class="muted small">Look at the photo yourself. “Yes” fits an authentic photo, “No” speaks against it. The app does not answer these for you.</p>
+  <form id="checklist-form" class="form">
+    <fieldset {{ 'disabled' if case.closed }}>
+    <label for="source">Where was the file said to come from?</label>
+    <select id="source" name="source"><option value="">Choose</option>{% for s in exam_sources %}<option {{ 'selected' if s == x.source }}>{{ s }}</option>{% endfor %}</select>
+    {% if x.source_fit %}<p class="small {{ 'amber' if x.source_fit.state == 'look' else 'muted' }}">{{ x.source_fit.text }}</p>{% endif %}
+    {% for key, title, question in exam_checklist %}{% set a = x.answers[key] if key in x.answers else {} %}
+    <div class="ask" data-key="{{ key }}">
+      <p id="ask-{{ key }}"><strong>{{ title }}</strong><br>{{ question }}</p>
+      <div class="answers" role="radiogroup" aria-labelledby="ask-{{ key }}">{% for v in exam_answers %}<label><input type="radio" name="a-{{ key }}" value="{{ v }}" {{ 'checked' if a.answer == v }}><span>{{ v }}</span></label>{% endfor %}</div>
+      <input name="n-{{ key }}" maxlength="500" value="{{ a.note or '' }}" placeholder="What you saw (optional)" aria-label="Note on {{ title }}">
+    </div>{% endfor %}
+    </fieldset>
+    <p class="form-error" hidden></p>
+    {% if not case.closed %}<button class="button primary start" type="submit">Save checklist</button>{% endif %}
+  </form>
+</section>
+<script>
+(() => {
+  const url = '/api/evidence/{{ selected.id }}/', cid = '{{ case.id }}';
+  const done = (text, hash) => { sessionStorage.setItem('sv-toast', text); location.hash = hash; location.reload(); };
+  const f = document.getElementById('checklist-form');
+  let dirty = false;
+  f.addEventListener('input', () => { dirty = true; });
+  window.addEventListener('beforeunload', (e) => { if (dirty) e.preventDefault(); });
+  f.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const answers = {};
+    f.querySelectorAll('.ask').forEach((d) => {
+      answers[d.dataset.key] = {answer: (d.querySelector('input:checked') || {}).value || '', note: d.querySelector('input[name^="n-"]').value};
+    });
+    const res = await api('POST', url + 'checklist', {case: cid, source: f.source.value, answers});
+    if (res.error) { showError(f, res.error); return; }
+    dirty = false;
+    done('Checklist saved', 'checklist');
+  });
+  document.querySelectorAll('[data-copy] button').forEach((b) => b.addEventListener('click', async () => {
+    const res = await api('POST', url + 'copy', {case: cid, other: b.parentElement.dataset.copy, answer: b.dataset.answer});
+    if (res.error) { toast(res.error); return; }
+    done('Saved: ' + b.dataset.answer, 'copies');
+  }));
+})();
+</script>

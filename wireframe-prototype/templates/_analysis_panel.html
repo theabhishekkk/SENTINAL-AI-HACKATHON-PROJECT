@@ -1,0 +1,64 @@
+{% from "_macros.html" import case_head, stage_row with context %}
+{% if not run %}
+  {% call case_head(case, case.total ~ ' evidence items  ·  no analysis yet') %}{% endcall %}
+  <section class="panel pad empty-dashboard">
+    <h2>No analysis yet</h2>
+    <p class="muted">Upload and confirm images to start screening them.</p>
+    <a class="button primary" href="{{ url_for('w05', cid=case.id) }}">Upload evidence</a>
+  </section>
+{% else %}
+  {% set ready = run.rows|selectattr('ready')|list|length %}
+  {% if run.just_started %}
+    {% set meta = run.total ~ ' image' ~ ('s' if run.total != 1 else '') ~ '  ·  Analysis started ' ~ (run.start_at|when) %}
+  {% elif run.state == 'waiting' %}
+    {% set meta = 'Queued at ' ~ (run.queued_at|when) ~ '  ·  ' ~ run.total ~ ' image' ~ ('s' if run.total != 1 else '') ~ '  ·  waiting: the screening models aren\'t available' %}
+  {% elif run.state == 'queued' %}
+    {% set meta = 'Queued at ' ~ (run.queued_at|when) ~ '  ·  ' ~ run.total ~ ' images' ~ (('  ·  starts after ' ~ run.ahead.case_id ~ ' (' ~ run.ahead.done ~ ' of ' ~ run.ahead.total ~ ' done)') if run.ahead else '') %}
+  {% elif run.state == 'paused' %}
+    {% set meta = 'Paused after ' ~ run.paused_after ~ ' by the investigator  ·  ' ~ (run.paused_at|when) ~ '  ·  ' ~ run.done ~ ' of ' ~ run.total ~ ' images done' %}
+  {% elif run.state == 'done' %}
+    {% set meta = 'Analysis started ' ~ (run.start_at|when) ~ '  ·  ' ~ run.total ~ ' images  ·  finished' %}
+  {% elif run.state == 'removed' %}
+    {% set meta = run.total ~ ' images  ·  removed from the queue; the evidence and Evidence IDs are kept' %}
+  {% else %}
+    {% set meta = 'Analysis started ' ~ (run.start_at|when) ~ '  ·  ' ~ run.total ~ ' images' ~ (('  ·  about ' ~ run.minutes_left ~ ' min left') if run.minutes_left else '') %}
+  {% endif %}
+  {% call case_head(case, meta, chip=(run.label if run.state != 'done' else none)) %}
+    {% if run.just_started %}<span class="created-badge">Analysis started for {{ run.total }} image{{ 's' if run.total != 1 }}</span>{% endif %}
+  {% endcall %}
+
+  <section class="panel pad run" data-run-state="{{ run.state }}" data-progress="{{ run.done }} of {{ run.total }}">
+    {% if run.just_started %}
+      <h3 class="list-title">Images being analysed (locked while analysis runs)</h3>
+      <div class="id-chips">{% for eid in run.evidence_ids %}<span class="id-chip">{{ eid }}</span>{% endfor %}</div>
+      <h3 class="list-title">Analysis progress</h3>
+    {% else %}
+      <div class="progress-head"><h3 class="list-title">Overall progress</h3><span class="muted small">{{ run.done }} of {{ run.total }} images complete</span></div>
+      <div class="progress" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="{{ run.percent }}"><span style="width: {{ run.percent }}%"></span></div>
+      <p class="muted small">Stages: {{ STAGES|join(' → ') }}</p>
+    {% endif %}
+    <ul class="stage-rows">{% for row in run.rows %}{{ stage_row(row, case) }}{% endfor %}</ul>
+
+    {% if run.state == 'waiting' %}
+      <p class="note-box">Waiting: the screening models aren't available{% if run.failed_model %} ({{ run.failed_model }} failed the self-test){% endif %}, so nothing has started. These images stay queued and start by themselves when the models are back; the app checks every 30 s.</p>
+    {% endif %}
+    {% if run.state == 'queued' %}
+      <p class="note-box">Waiting in the queue.{% if run.ahead %} {{ run.ahead.case_id }} is being analysed ({{ run.ahead.done }} of {{ run.ahead.total }} images).{% endif %} These images start automatically when it finishes. Only one image is analysed at a time on this device.</p>
+    {% endif %}
+    <div class="run-foot">
+      <span class="muted small">{% if run.state == 'paused' %}Paused. Resume puts this case next in line.{% else %}Failures and limitations show here before results open.{% endif %}</span>
+      <div class="actions">
+        {% if run.state in ('queued', 'waiting') %}
+          <button type="button" class="button" data-run-action="remove">Remove from queue</button>
+        {% elif run.state == 'paused' %}
+          <button type="button" class="button primary" data-run-action="resume">Resume analysis</button>
+        {% elif run.state == 'removed' %}
+          <button type="button" class="button primary" data-run-action="start">Start analysis</button>
+        {% endif %}
+        {% if run.state not in ('queued', 'waiting') %}
+          <a class="button{{ ' primary' if run.state == 'done' }}" href="{{ url_for('w08', cid=case.id) }}"{% if not ready %} aria-disabled="true"{% endif %}>View results{% if run.state != 'done' %} ({{ ready }} ready){% endif %}</a>
+        {% endif %}
+      </div>
+    </div>
+  </section>
+{% endif %}

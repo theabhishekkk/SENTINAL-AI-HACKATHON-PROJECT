@@ -1,0 +1,72 @@
+{% extends "base.html" %}
+{% from "_macros.html" import case_head with context %}
+{% block title %}Reports · {{ case.id }}{% endblock %}
+{% block main %}
+{% if case.closed %}
+  {% call case_head(case, 'Final decision saved ' ~ (case.decided_at|when) ~ '  ·  ' ~ case.total ~ ' evidence items  ·  report ready', chip='Closed') %}{% endcall %}
+{% else %}
+  {% call case_head(case, case.total ~ ' evidence items  ·  ' ~ case.reviewed ~ ' decided  ·  final decision not recorded yet') %}{% endcall %}
+{% endif %}
+<div class="report-layout">
+  <section class="panel pad report-preview">
+    <h2>Report preview</h2>
+    <div class="paper">
+      {% include "_report_body.html" %}
+    </div>
+  </section>
+  <aside class="review-side">
+    <section class="panel pad">
+      <h2>Download report</h2>
+      <p class="muted small">Full report for {{ case.id }}: {{ case.total }} evidence items, findings, metadata, history and the final decision.</p>
+      <div class="actions">
+        <a class="button primary" href="{{ url_for('report_print', cid=case.id) }}" target="_blank" rel="noopener">Download PDF</a>
+        <a class="button" href="/api/cases/{{ case.id }}/report">Download JSON</a>
+      </div>
+      <p class="muted small">Generated {{ generated|when }}</p>
+      <p class="muted small">Undecided images in a referred case: Not reviewed before referral. Failed image: its cause, no outcome.</p>
+    </section>
+    {% if versions is defined and versions %}
+    <section class="panel pad">
+      <h2>Kept final reports</h2>
+      <ul class="plain">{% for v in versions %}<li><a href="/api/cases/{{ case.id }}/report/versions/{{ v.version }}">Version {{ v.version }}</a>  ·  {{ v.at|when }}</li>{% endfor %}</ul>
+      <p class="muted small">One is kept each time the case is closed. They never change.</p>
+    </section>
+    {% endif %}
+    {% if not case.closed %}
+    <section class="panel pad" id="final">
+      <h2>Record final decision</h2>
+      <form id="final-form" class="form">
+        {% for o in outcomes %}<label class="decision"><input type="radio" name="final" value="{{ o }}"> {{ o }}</label>{% endfor %}
+        <label for="final-note" class="note-label">Note</label>
+        <textarea id="final-note" name="note" rows="3"></textarea>
+        <p class="form-error" hidden></p>
+        <button class="button primary wide" type="submit">Save final decision and close case</button>
+      </form>
+    </section>
+    {% endif %}
+    <section class="panel pad">
+      <h2>What next?</h2>
+      <div class="stack">
+        <a class="button" href="{{ url_for('w05', cid=case.id, back=url_for('w10', cid=case.id)) }}">Analyse another image (same case)</a>
+        <a class="button" href="{{ url_for('w02', cid=case.id) }}">Back to case dashboard</a>
+        <a class="button" href="{{ url_for('w01', new=1) }}" data-leaves-case>Start a new case</a>
+        <a class="button ghost" href="{{ url_for('w01') }}" data-leaves-case>Exit</a>
+      </div>
+    </section>
+  </aside>
+</div>
+<script>
+(() => {
+  const f = document.getElementById('final-form');
+  if (!f) return;
+  f.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    if (!f.final.value) { showError(f, 'Choose a final decision.'); return; }
+    const res = await api('POST', '/api/cases/{{ case.id }}/close', {final_decision: f.final.value, note: f.note.value});
+    if (res.error) { showError(f, res.error); return; }
+    sessionStorage.setItem('sv-toast', 'Final decision recorded. Case closed');
+    location.href = res.url;
+  });
+})();
+</script>
+{% endblock %}

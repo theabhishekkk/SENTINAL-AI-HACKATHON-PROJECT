@@ -1,0 +1,51 @@
+{% extends "base.html" %}
+{% block title %}Settings{% endblock %}
+{% block main %}
+{# W01b · Settings (read-only), canvas 22 Dec 2026. Every value is read from the running app; nothing is typed in. #}
+<div class="heading">
+  <h1>Settings</h1>
+  <p>Read-only details about this device and the screening models. Nothing here can be changed.</p>
+</div>
+<div class="settings-grid">
+  <section class="panel pad">
+    <h2>This device</h2>
+    <dl class="kv">
+      {% for label, value in device %}<dt>{{ label }}</dt><dd>{{ value }}</dd>{% endfor %}
+    </dl>
+  </section>
+  <section class="panel pad">
+    <h2>Screening models</h2>
+    <ul class="model-list">
+      {% for n, r, w in models %}
+        <li><strong>{{ n }}</strong>
+          <span class="small muted"><a href="https://huggingface.co/{{ r }}" rel="noopener">{{ r }}</a>  ·  weight {{ w }}</span>
+          {% if model_states %}<span class="small {{ 'status-ok' if models_loaded else 'status-warn' }}">{{ model_states.get(r, '') }}</span>{% endif %}</li>
+      {% endfor %}
+    </ul>
+    <p class="small muted">Combined {% for n, r, w in models %}{{ '%.2f'|format(w) }}{{ ' / ' if not loop.last }}{% endfor %} into one score</p>
+    {% if self_test %}<p class="small muted">{{ self_test }}</p>{% endif %}
+    <p class="small {{ 'status-ok' if models_loaded else 'status-warn' }}">{{ model_status }}</p>
+  </section>
+</div>
+<section class="panel pad">
+  <h2>About</h2>
+  {% for line in about %}<p class="{{ '' if loop.first else 'muted' }}">{{ line }}</p>{% endfor %}
+  <p class="muted">Screening results support the investigator's judgement; they don't prove manipulation.</p>
+</section>
+<p class="small muted">Not here yet: how long evidence is kept and deleting a case, and the investigator's name for the case history.</p>
+{% if demo %}
+<section class="panel pad">
+  <h2>Demo only: sample data</h2>
+  <p class="muted">Screening results are simulated from each file's hash, so the same image always gets the same sample result. No image is uploaded: only its name, size, type and SHA-256 are sent.</p>
+  <button type="button" class="button" id="reset">Reset sample data</button>
+</section>
+<script>
+document.getElementById('reset').onclick = async () => {
+  if (!confirm('Reset every case to the sample data? Cases you created here are removed.')) return;
+  const res = await api('POST', '/api/reset');
+  sessionStorage.setItem('sv-toast', 'Sample data reset');
+  location.href = res.url;
+};
+</script>
+{% endif %}
+{% endblock %}

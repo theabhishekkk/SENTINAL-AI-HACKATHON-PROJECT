@@ -1,0 +1,6 @@
+build/
+data/
+state.local.json
+**/__pycache__/
+*.zip
+.git

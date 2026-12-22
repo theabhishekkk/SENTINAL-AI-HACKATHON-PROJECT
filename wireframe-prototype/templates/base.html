@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Sentinel Vision · {% block title %}{% endblock %}</title>
+  <meta name="description" content="Sentinel Vision: media evidence authenticity triage for investigators. Upload, screen, review and report on image evidence.">
+  <meta name="application-name" content="Sentinel Vision">
+  <meta name="apple-mobile-web-app-title" content="Sentinel Vision">
+  <meta name="theme-color" content="#0d1721">
+  <meta name="color-scheme" content="dark">
+  <link rel="icon" href="/favicon.ico" sizes="any">
+  <link rel="icon" href="{{ url_for('static', filename='brand/logo.svg') }}" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="{{ url_for('static', filename='brand/icon-180.png') }}">
+  <link rel="manifest" href="/manifest.webmanifest">
+  {% set site = public_url or request.host_url.rstrip('/') %}
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="Sentinel Vision">
+  <meta property="og:title" content="Sentinel Vision">
+  <meta property="og:description" content="Media evidence authenticity triage for investigators.">
+  <meta property="og:url" content="{{ site }}/">
+  <meta property="og:image" content="{{ site }}{{ url_for('static', filename='brand/preview.png') }}">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta name="twitter:card" content="summary_large_image">
+  <link rel="stylesheet" href="{{ url_for('static', filename='app.css') }}">
+  <script defer src="{{ url_for('static', filename='common.js') }}"></script>
+  {% block head %}{% endblock %}
+</head>
+<body data-screen="{{ screen }}" data-case="{{ case.id if case else '' }}" data-status-note="{{ status_note or '' }}">
+  <div class="proto-banner">{{ banner or "Prototype with sample data · screening results are simulated · images stay in your browser" }}</div>
+  <header class="topbar">
+    {% if screen == 'W01' %}
+      <span class="brand"><img class="logo" src="{{ url_for('static', filename='brand/logo.svg') }}" alt="" width="28" height="28">Sentinel Vision</span>
+    {% else %}
+      <a class="brand" href="{{ url_for('w01') }}" data-leaves-case><img class="logo" src="{{ url_for('static', filename='brand/logo.svg') }}" alt="" width="28" height="28">Sentinel Vision</a>
+    {% endif %}
+    <button type="button" class="button install" id="install-app" hidden>Install app</button>
+  </header>
+  <div class="layout">
+    <aside class="sidebar">
+      {% if case %}
+        <p class="side-title">Workflow</p>
+        <nav class="steps" aria-label="Workflow">
+          {% set steps = [('w05', 'Upload'), ('w06', 'Analysis status'), ('w08', 'Review results'), ('w09', 'Decision & notes'), ('w10', 'Reports')] %}
+          {% for ep, label in steps %}
+            <a href="{{ url_for(ep, cid=case.id) }}" class="step{% if step == loop.index %} active{% endif %}"{% if step == loop.index %} aria-current="page"{% endif %}>
+              <span class="step-n">{{ loop.index }}</span>{{ label }}</a>
+          {% endfor %}
+        </nav>
+        {% block sidebar_extra %}{% endblock %}
+        <a class="button side-back" href="{{ url_for('w01a') }}" data-leaves-case>←  All cases</a>
+        <a class="button side-exit" href="{{ url_for('w01') }}" data-leaves-case>Exit case</a>
+      {% else %}
+        <p class="side-title">Menu</p>
+        <nav class="menu" aria-label="Menu">
+          <a href="{{ url_for('w01') }}" class="{% if screen == 'W01' %}active{% endif %}">Start</a>
+          {% if has_cases %}<a href="{{ url_for('w01a') }}" class="{% if screen == 'W01a' %}active{% endif %}">All cases</a>{% endif %}
+          <a href="{{ url_for('settings') }}" class="{% if screen == 'Settings' %}active{% endif %}">Settings</a>
+        </nav>
+      {% endif %}
+    </aside>
+    <main class="content">
+      {% block main %}{% endblock %}
+    </main>
+  </div>
+  <footer class="statusbar" id="statusbar" aria-live="polite">
+    {% if statusbar.url %}
+      <span>{{ statusbar.text }}  ·  <a href="{{ statusbar.url }}">Open</a>  ·  {{ statusbar.after }}</span>
+    {% else %}
+      <span>{{ statusbar.text|replace('Status: Ready', 'Status: ' ~ status_note) if status_note else statusbar.text }}</span>
+    {% endif %}
+  </footer>
+  {% block modal %}{% endblock %}
+  <div id="toast" class="toast" role="status" hidden></div>
+</body>
+</html>

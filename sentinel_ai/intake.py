@@ -10,8 +10,7 @@ from PIL import ExifTags, Image, UnidentifiedImageError
 from .config import EngineConfig
 from .schemas import ExifReport, IntakeValidation
 
-# Allow large images up to 24 MP without false Pillow decompression bomb crashes
-Image.MAX_IMAGE_PIXELS = 30_000_000
+EXIF_IFD = 34665  # Capture times and lens details sit in this nested block
 
 SAFE_EXIF_KEYS = {
     "Make", "Model", "Software", "DateTime", "DateTimeOriginal",
@@ -25,27 +24,30 @@ def compute_sha256_bytes(raw_bytes: bytes) -> str:
 
 
 def validate_and_load_original(
-    image_path: str | Path,
+    source: str | Path | bytes,
     config: EngineConfig,
 ) -> Tuple[IntakeValidation, bytes | None, Image.Image | None]:
     """
     Validates raw bytes BEFORE any working-copy transform.
     Returns (IntakeValidation, raw_bytes, loaded_pil_image_or_None).
     """
-    path = Path(image_path)
-    if not path.exists() or not path.is_file():
-        return (
-            IntakeValidation(
-                valid=False,
-                sha256=None,
-                file_size_bytes=0,
-                errors=["File does not exist or is not a regular file."],
-            ),
-            None,
-            None,
-        )
+    if isinstance(source, bytes):
+        raw_bytes = source
+    else:
+        path = Path(source)
+        if not path.is_file():
+            return (
+                IntakeValidation(
+                    valid=False,
+                    sha256=None,
+                    file_size_bytes=0,
+                    errors=["File does not exist or is not a regular file."],
+                ),
+                None,
+                None,
+            )
+        raw_bytes = path.read_bytes()
 
-    raw_bytes = path.read_bytes()
     file_size = len(raw_bytes)
     if file_size == 0:
         return (
@@ -68,12 +70,26 @@ def validate_and_load_original(
             n_frames = int(getattr(probe, "n_frames", 1))
             is_animated = bool(getattr(probe, "is_animated", False))
             width, height = probe.size
+            megapixels = (width * height) / 1_000_000.0
+            if megapixels > config.max_megapixels:
+                raise Image.DecompressionBombError  # Reject before decoding the pixels
             q_tables = getattr(probe, "quantization", None)
             # Full decode forces corruption detection (truncated streams, bad headers)
             probe.load()
             img_copy = probe.copy()
             if q_tables:
                 img_copy.quantization = q_tables
+    except Image.DecompressionBombError:
+        return (
+            IntakeValidation(
+                valid=False,
+                sha256=sha256_hex,
+                file_size_bytes=file_size,
+                errors=[f"Image resolution exceeds the {config.max_megapixels:.0f} MP limit."],
+            ),
+            raw_bytes,
+            None,
+        )
     except (UnidentifiedImageError, OSError, SyntaxError, ValueError) as exc:
         errors.append(f"File is corrupted or not a readable image ({exc.__class__.__name__}).")
         return (
@@ -92,17 +108,12 @@ def validate_and_load_original(
         max_mb = config.max_file_size_bytes / (1024 * 1024)
         errors.append(f"File size {mb:.2f} MB exceeds the {max_mb:.0f} MB limit.")
 
-    megapixels = (width * height) / 1_000_000.0
-
     if detected_fmt not in config.allowed_formats:
         allowed = ", ".join(config.allowed_formats)
         errors.append(f"Unsupported format '{detected_fmt or 'UNKNOWN'}'. Allowed: {allowed}.")
 
     if n_frames > config.max_frames or is_animated:
         errors.append(f"Multi-frame or animated image ({n_frames} frames) is not supported; single frame required.")
-
-    if megapixels > config.max_megapixels:
-        errors.append(f"Image resolution {megapixels:.2f} MP exceeds the {config.max_megapixels:.0f} MP limit.")
 
     if width < config.min_width or height < config.min_height:
         errors.append(
@@ -136,6 +147,7 @@ def extract_exif_from_bytes(raw_bytes: bytes) -> ExifReport:
     try:
         with Image.open(io.BytesIO(raw_bytes)) as img:
             raw_exif = img.getexif()
+            nested = raw_exif.get_ifd(EXIF_IFD) if raw_exif else {}
     except Exception as exc:
         return ExifReport(
             status="UNREADABLE",
@@ -155,7 +167,7 @@ def extract_exif_from_bytes(raw_bytes: bytes) -> ExifReport:
         )
 
     try:
-        for tag_id, value in raw_exif.items():
+        for tag_id, value in {**raw_exif, **nested}.items():
             tag_name = ExifTags.TAGS.get(tag_id, str(tag_id))
             if "GPS" in tag_name.upper() or tag_id == 34853:
                 gps_redacted = True

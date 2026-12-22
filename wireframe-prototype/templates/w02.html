@@ -1,0 +1,179 @@
+{% extends "base.html" %}
+{% from "_macros.html" import case_head with context %}
+{% block title %}{{ case.id }}{% endblock %}
+{% block main %}
+{% if not case.total and not case.inherited %}
+  {# W04 · New Case Dashboard (empty) #}
+  {% call case_head(case, 'Created ' ~ (case.created_at|when) ~ '  ·  0 evidence items  ·  Status: ' ~ case.status) %}
+    {% if created %}<span class="created-badge">✓  Case {{ case.id }} created</span>{% endif %}
+  {% endcall %}
+  <section class="panel pad empty-dashboard">
+    <h2>No evidence yet</h2>
+    <p class="muted">Add image evidence to start screening. You can add one image or many at once.</p>
+    <a class="button primary" href="{{ url_for('w05', cid=case.id, back=url_for('w02', cid=case.id)) }}">Add image evidence</a>
+    <p class="muted small">Opens Upload  ·  JPEG, PNG or WebP  ·  up to 20 MB each</p>
+  </section>
+  <div class="stat-grid">
+    <section class="panel pad"><h2>Evidence (0)</h2><p class="muted">Nothing here yet</p></section>
+    <section class="panel pad"><h2>Decisions (0)</h2><p class="muted">Nothing here yet</p></section>
+    <section class="panel pad"><h2>Records (0)</h2><p class="muted">Nothing here yet</p></section>
+  </div>
+{% else %}
+  {# W02 · Old Case Dashboard (table layout) #}
+  {% set meta = 'Created ' ~ (case.created_at|when) ~ '  ·  Last updated ' ~ (case.updated_at|when) ~ '  ·  ' ~ case.total ~ ' evidence item' ~ ('s' if case.total != 1 else '') ~ '  ·  ' ~ (case.reviewed ~ ' decision' ~ ('s' if case.reviewed != 1 else '') if not case.closed else 'Final decision recorded') %}
+  {% call case_head(case, meta) %}
+    {% if case.closed %}
+      <a class="button" href="{{ url_for('w02', cid=case.id, delete=1) }}">Delete case</a>
+      <a class="button primary" href="{{ url_for('w02', cid=case.id, reopen=1) }}">Reopen case</a>
+      <a class="button" href="/api/cases/{{ case.id }}/report">Download report</a>
+    {% elif case.active_run and case.active_run.state == 'paused' %}
+      <button class="button primary" type="button" data-run-action="resume">Resume analysis</button>
+    {% elif can_start %}
+      <button class="button primary" type="button" data-run-action="start">Start analysis</button>
+    {% endif %}
+  {% endcall %}
+  {% if case.parent or case.children %}
+    <p class="muted small">{% if case.parent %}Child of <a href="{{ url_for('w02', cid=case.parent) }}">{{ case.parent }}</a>; its evidence, findings and history are inherited.{% endif %}
+      {% if case.children %}Child cases: {% for ch in case.children %}<a href="{{ url_for('w02', cid=ch) }}">{{ ch }}</a>{{ ', ' if not loop.last }}{% endfor %}{% endif %}</p>
+  {% endif %}
+  {% set open_req = case.evidence|rejectattr('inherited')|selectattr('decision')|selectattr('decision.value', 'equalto', 'Additional evidence requested')|list %}
+  {% for e in open_req %}
+    <div class="panel needs-strip">
+      <span><span class="chip review">Needs evidence</span>  {{ e.id|evid(true) }}: {{ (e.request.needs|join(', ')|lower) if e.request and e.request.needs else 'what is needed is not written yet' }}  ·  asked {{ ((e.request.at if e.request else none) or e.decision.at)|when }}</span>
+      <a class="button" href="{{ url_for('w05', cid=case.id, requested_for=e.id, back=url_for('w02', cid=case.id)) }}">Add evidence for {{ e.id|evid(true) }}</a>
+    </div>
+  {% endfor %}
+  <div class="stat-grid">
+    <section class="panel pad stat"><span class="muted">Total evidence</span><strong>{{ case.total }}</strong></section>
+    <section class="panel pad stat"><span class="muted">Reviewed</span><strong>{{ case.reviewed }}</strong></section>
+    <section class="panel pad stat"><span class="muted">Pending review</span><strong>{{ case.pending_review }}</strong></section>
+  </div>
+  <section class="panel">
+    <h2 class="table-title">Evidence in this case ({{ case.total }})</h2>
+    <div class="table-wrap">
+      <table class="clickable">
+        <thead><tr><th>Preview</th><th>Evidence ID</th><th>Screening outcome</th><th>Investigator decision</th><th>Action</th></tr></thead>
+        <tbody>
+          {% for e in case.evidence %}
+            <tr {% if e.result or e.status == 'failed' %}data-href="{{ url_for('w08', cid=case.id, e=e.id) }}" tabindex="0"{% endif %}>
+              <td>{% if mode == "local" and e.image_url %}<img class="mini" src="{{ e.image_url }}" alt="" loading="lazy">{% else %}<span class="mini-ph" title="{{ e.name }}"></span>{% endif %}</td>
+              <th class="mono">{{ e.id|evid(case=e.case_id) }}<small>{{ e.name }}{% if e.inherited %} · inherited from {{ e.case_id }}{% endif %}</small></th>
+              <td>{% if e.result %}<span class="outcome {{ outcome_class(e.result.outcome) }}">{{ e.result.outcome }}</span>{% else %}<span class="muted">Waiting for analysis</span>{% endif %}</td>
+              <td>{{ e.decision.value if e.decision else ('Pending' if e.result else '—') }}</td>
+              <td>{% if e.result or e.status == 'failed' %}<a href="{{ url_for('w08', cid=case.id, e=e.id) }}">{{ 'View' if e.decision else 'Review' }}</a>{% else %}—{% endif %}</td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </section>
+  {% if case.closed %}
+    <p class="final-line">Final decision: <strong>{{ case.final_decision }}</strong>  ·  {{ case.decided_at|when }}  ·  {{ case.decided_by or 'investigator' }}{% if case.final_note %}  ·  {{ case.final_note }}{% endif %}</p>
+  {% else %}
+    <section class="panel pad">
+      <h2>Case actions</h2>
+      <div class="actions">
+        <a class="button" href="{{ url_for('w05', cid=case.id, back=url_for('w02', cid=case.id)) }}">Add evidence</a>
+        <a class="button" href="{{ url_for('w02', cid=case.id, history=1) }}#history">View case history</a>
+        <a class="button" href="{{ url_for('w10', cid=case.id) }}#final">Record final decision</a>
+        <a class="button" href="{{ url_for('w10', cid=case.id) }}">Generate report</a>
+      </div>
+      <p class="muted small">Add evidence is optional.</p>
+    </section>
+  {% endif %}
+{% endif %}
+{% if case.question is defined %}{% include "_question.html" %}{% endif %}
+
+<details class="panel pad history" id="history" {{ 'open' if show_history }}>
+  <summary>Case history ({{ case.history|length }})</summary>
+  <ol>
+    {% for h in case.history|reverse %}<li><time>{{ h.at|when }}{% if h.actor %}  ·  {{ h.actor }}{% endif %}</time> {{ h.text }}</li>{% endfor %}
+  </ol>
+</details>
+<script>
+document.querySelectorAll('[data-run-action]').forEach((b) => b.addEventListener('click', async () => {
+  const res = await api('POST', '/api/cases/{{ case.id }}/run/' + b.dataset.runAction);
+  if (res.error) { toast(res.error); return; }
+  location.href = '{{ url_for("w06", cid=case.id) }}';
+}));
+</script>
+{% endblock %}
+
+{% block modal %}
+{% if delete %}
+{# W02b · Delete a closed case (BU-15): only a Closed case with no child case; otherwise it says why. #}
+{% set kids = case.children or [] %}
+<div class="modal-backdrop">
+  <div class="modal" role="dialog" aria-modal="true" aria-labelledby="delete-title">
+    <div class="modal-head"><h2 id="delete-title">Delete closed case {{ case.id }}?</h2><a class="close" href="{{ url_for('w02', cid=case.id) }}" aria-label="Close">×</a></div>
+    <p class="muted">This deletes the case's images, results, decisions and requests, and their files, for good. Its history stays, with a record of what was deleted, who deleted it and when.</p>
+    <p><strong>This cannot be undone.</strong></p>
+    {% if kids %}<p class="note-box error">Not available while the case has a child case ({{ kids|join(', ') }}): its child links to these images. Close or keep the child case first.</p>{% endif %}
+    <form id="delete-form" class="form">
+      <label class="check"><input type="checkbox" name="statement" {{ 'disabled' if kids }}> I confirm I am deleting {{ case.id }} and its evidence for good and understand this is recorded in its case history with my name and the time.</label>
+      <label for="delete-confirm">To confirm, type {{ case.id }} below</label>
+      <input id="delete-confirm" name="confirm" autocomplete="off" spellcheck="false" placeholder="{{ case.id }}" {{ 'disabled' if kids }}>
+      <p class="form-error" hidden></p>
+      <div class="actions">
+        <a class="button" href="{{ url_for('w02', cid=case.id) }}">Cancel</a>
+        <button class="button danger" type="submit" disabled>Delete case</button>
+      </div>
+    </form>
+  </div>
+</div>
+<script>
+(() => {
+  const f = document.getElementById('delete-form');
+  const btn = f.querySelector('button[type=submit]');
+  f.addEventListener('input', () => { btn.disabled = !(f.statement.checked && f.confirm.value === '{{ case.id }}'); });
+  f.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    btn.disabled = true;
+    const res = await api('POST', '/api/cases/{{ case.id }}/delete', {statement: f.statement.checked, confirm: f.confirm.value});
+    if (res.error) { showError(f, res.error); btn.disabled = false; return; }
+    sessionStorage.setItem('sv-toast', 'Case {{ case.id }} deleted');
+    location.href = res.url;
+  });
+})();
+</script>
+{% endif %}
+{% if reopen %}
+<div class="modal-backdrop">
+  <div class="modal" role="dialog" aria-modal="true" aria-labelledby="reopen-title">
+    <div class="modal-head"><h2 id="reopen-title">Reopen closed case {{ case.id }}?</h2><a class="close" href="{{ url_for('w02', cid=case.id) }}" aria-label="Close">×</a></div>
+    <p class="muted">This case was closed with a final decision. Reopening it is recorded in the case history with your name and the time.</p>
+    <form id="reopen-form" class="form">
+      <fieldset>
+        <legend>How do you want to continue?</legend>
+        <label class="decision"><input type="radio" name="mode" value="continue"> <span><strong>Continue in this case</strong><small>The case reopens. Its status moves to Pending Analysis when you add evidence.</small></span></label>
+        <label class="decision"><input type="radio" name="mode" value="child"> <span><strong>Start a child case</strong><small>New Case ID, linked to {{ case.id }} (evidence, findings and history linked, not copied); it can add its own decisions. {{ case.id }} stays Closed.</small></span></label>
+      </fieldset>
+      <label class="check"><input type="checkbox" name="statement"> I confirm I am reopening {{ case.id }} on purpose and understand this is recorded in its case history with my name and the time.</label>
+      <label for="confirm">To confirm, type {{ case.id }} below</label>
+      <input id="confirm" name="confirm" autocomplete="off" spellcheck="false" placeholder="{{ case.id }}">
+      <p class="form-error" hidden></p>
+      <div class="actions">
+        <a class="button" href="{{ url_for('w02', cid=case.id) }}">Cancel</a>
+        <button class="button primary" type="submit" disabled>Reopen case</button>
+      </div>
+    </form>
+  </div>
+</div>
+<script>
+(() => {
+  const f = document.getElementById('reopen-form');
+  const btn = f.querySelector('button[type=submit]');
+  f.addEventListener('input', () => {
+    btn.textContent = f.mode.value === 'child' ? 'Start child case' : 'Reopen case';
+    btn.disabled = !(f.mode.value && f.statement.checked && f.confirm.value === '{{ case.id }}');
+  });
+  f.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const res = await api('POST', '/api/cases/{{ case.id }}/reopen', {mode: f.mode.value, statement: f.statement.checked, confirm: f.confirm.value});
+    if (res.error) { showError(f, res.error); return; }
+    location.href = res.url;
+  });
+})();
+</script>
+{% endif %}
+{% endblock %}

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import math
 import time
 from abc import ABC, abstractmethod
 from typing import Dict, List, Optional, Tuple
@@ -52,6 +53,13 @@ def validate_id2label(
             f"[{spec.plugin_id}] Incomplete label polarity (pos={pos_ids}, neg={neg_ids})."
         )
     return pos_ids, neg_ids
+
+
+def check_scores(*scores: Optional[float]) -> None:
+    """Reject NaN, infinity and values outside 0 to 1, so they count as a technical failure."""
+    for score in scores:
+        if score is not None and not (math.isfinite(score) and 0.0 <= score <= 1.0):
+            raise ValueError(f"Model returned an invalid score ({score}).")
 
 
 class BaseDetectorPlugin(ABC):
@@ -150,6 +158,7 @@ class BaseDetectorPlugin(ABC):
                     + mirror_score * active_weights["mirror"]
                 ) / w_sum
 
+            check_scores(full_score, mirror_score, face_score, weighted)
             if weighted >= self.config.cutoff_high:
                 vote = "flag"
             elif weighted < self.config.cutoff_low:

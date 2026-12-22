@@ -1,0 +1,79 @@
+{% extends "base.html" %}
+{% from "_macros.html" import case_head with context %}
+{% block title %}Additional evidence · {{ case.id }}{% endblock %}
+{% block main %}
+{% if not selected %}
+  {% call case_head(case, case.reviewed ~ ' of ' ~ case.total ~ ' evidence items decided') %}{% endcall %}
+  <section class="panel pad empty-dashboard">
+    <h2>No evidence requested</h2>
+    <p class="muted">When you choose Additional evidence requested for an image on Review results, it shows here with what is needed.</p>
+    <a class="button" href="{{ url_for('w08', cid=case.id) }}">Review results</a>
+  </section>
+{% else %}
+  {% set d = selected.decision %}
+  {% call case_head(case, 'Decision on ' ~ selected.id|evid(case=selected.case_id) ~ ': Additional evidence requested  ·  requested ' ~ (d.at|when) ~ '  ·  same Case ID kept', chip='Needs evidence') %}{% endcall %}
+  {% if need|length > 1 %}
+    <nav class="filters">{% for e in need %}<a class="filter{% if e.id == selected.id %} active{% endif %}" href="{{ url_for('w09', cid=case.id, e=e.id) }}">{{ e.id|evid(true) }}</a>{% endfor %}</nav>
+  {% endif %}
+  <div class="two-col">
+    <section class="panel pad">
+      <h2>Why more evidence is needed</h2>
+      <blockquote>“{{ d.note or 'No note given.' }}”</blockquote>
+      <p class="muted small">From the investigator's decision on {{ selected.id|evid(case=selected.case_id) }}  ·  {{ d.at|when }}</p>
+      <div class="ev-card"><strong>{{ selected.id|evid(case=selected.case_id) }}  ·  {{ selected.name }}</strong><span class="muted">Outcome so far: {{ selected.result.outcome if selected.result else 'Screening failed' }}</span></div>
+      <h3 class="list-title">Evidence requested</h3>
+      <form id="request-form" class="form" data-eid="{{ selected.id }}" data-case="{{ case.id }}">
+        {% set asked = selected.request.needs if selected.request else [] %}
+        {% for n in needs %}<label class="check"><input type="checkbox" name="needs" value="{{ n }}" {{ 'checked' if n in asked }}> {{ n }}</label>{% endfor %}
+        {% set ns = namespace(other='') %}{% for a in asked %}{% if a.startswith('Other: ') %}{% set ns.other = a[7:] %}{% endif %}{% endfor %}{% set other = ns.other %}
+        <label class="check"><input type="checkbox" name="other_on" {{ 'checked' if other }}> Other (describe)</label>
+        <input name="other" value="{{ other }}" placeholder="Describe what is needed">
+      </form>
+      <p class="muted small">Each new file gets its own Evidence ID. The Case ID stays {{ case.id }}, and earlier findings are kept for side-by-side comparison.</p>
+    </section>
+    <section class="panel pad">
+      <div class="row-between"><h2>New evidence</h2>
+        {% if not case.closed %}<a class="button primary" id="add-evidence" href="{{ url_for('w05', cid=case.id, back=url_for('w09', cid=case.id, e=selected.id), requested_for=selected.id) }}">Add evidence</a>{% endif %}</div>
+      <p class="muted small">Opens Upload with this request shown. New files pass the same checks first.</p>
+      {% if newer %}
+        <ul class="plain">{% for e in newer %}<li><strong>{{ e.id|evid(true) }}</strong>  ·  {{ e.name }}  ·  {{ e.result.outcome if e.result else 'Waiting for analysis' }}</li>{% endfor %}</ul>
+      {% else %}
+        <p class="muted">If nothing is available yet, save the case as Awaiting Additional Evidence and come back later.</p>
+      {% endif %}
+      <h3 class="list-title">Side-by-side comparison</h3>
+      <div class="compare">
+        <div class="ev-card"><strong>{{ selected.id|evid(true) }}</strong><span class="muted">earlier findings · {{ selected.result.outcome if selected.result else 'Screening failed' }}</span></div>
+        <span class="arrow">→</span>
+        <div class="ev-card">{% if newer %}<strong>{{ newer[-1].id|evid(true) }}</strong><span class="muted">{{ newer[-1].result.outcome if newer[-1].result else 'pending' }}</span>{% else %}<strong>New file</strong><span class="muted">pending</span>{% endif %}</div>
+      </div>
+      <p class="muted small">New images are shown next to {{ selected.id|evid(true) }} in the Upload preview, and their results are compared on Review results once analysed.</p>
+    </section>
+  </div>
+  <div class="actions-bar between">
+    <button type="button" class="button" id="save-awaiting" {{ 'disabled' if case.closed }}>Save as Awaiting Additional Evidence</button>
+    <a class="button" href="{{ url_for('w10', cid=case.id) }}">Continue to reports</a>
+  </div>
+  <p class="muted small">The decision panel, notes and Save decision are on Review results.</p>
+<script>
+(() => {
+  const f = document.getElementById('request-form');
+  const payload = (awaiting) => ({needs: [...f.querySelectorAll('[name=needs]:checked')].map((x) => x.value),
+    other: f.other_on.checked ? f.other.value : '', awaiting, case: f.dataset.case});
+  f.addEventListener('change', () => api('POST', `/api/evidence/${f.dataset.eid}/request`, payload(false)));
+  // P6-F: Add evidence saves the request first, then opens Upload with it.
+  const add = document.getElementById('add-evidence');
+  if (add) add.addEventListener('click', async (e) => {
+    e.preventDefault();
+    await api('POST', `/api/evidence/${f.dataset.eid}/request`, payload(false));
+    location.href = add.href;
+  });
+  document.getElementById('save-awaiting').onclick = async () => {
+    const res = await api('POST', `/api/evidence/${f.dataset.eid}/request`, payload(true));
+    if (res.error) { toast(res.error); return; }
+    sessionStorage.setItem('sv-toast', 'Saved as Awaiting Additional Evidence');
+    location.href = res.url;
+  };
+})();
+</script>
+{% endif %}
+{% endblock %}

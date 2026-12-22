@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>{{ case.id }} report · Sentinel Vision</title>
+  <style>
+    body { font: 13px/1.5 system-ui, sans-serif; color: #111; margin: 32px; }
+    h3 { margin: 18px 0 6px; font-size: 14px; }
+    table { border-collapse: collapse; width: 100%; font-size: 12px; }
+    th, td { border: 1px solid #ccc; padding: 4px 6px; text-align: left; vertical-align: top; }
+    .mono { font-family: ui-monospace, monospace; font-size: 11px; word-break: break-all; }
+    .paper-title { font-size: 18px; font-weight: 700; margin: 0; }
+    .paper-note { color: #a15c00; margin: 4px 0 12px; }
+    .small { font-size: 11px; color: #555; }
+    h4 { margin: 14px 0 4px; font-size: 13px; }
+    .report-image { border-top: 1px solid #ccc; overflow-wrap: anywhere; }
+    .num { white-space: nowrap; }
+    .points { table-layout: fixed; }
+    .points td { width: 33%; }
+    .points td p, li { margin: 0 0 4px; }
+    tr, h3, h4 { break-inside: avoid; break-after: avoid; }
+    tr { break-after: auto; }
+    @media print { .hint { display: none; } }
+  </style>
+</head>
+<body>
+  <p class="hint">Use your browser's Print dialog and choose “Save as PDF”.</p>
+  {% include "_report_body.html" %}
+  <p class="small">Generated {{ generated|when }}</p>
+  <script>window.addEventListener('load', () => setTimeout(() => window.print(), 300));</script>
+</body>
+</html>
