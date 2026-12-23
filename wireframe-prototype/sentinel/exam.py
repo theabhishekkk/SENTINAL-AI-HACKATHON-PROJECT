@@ -203,6 +203,17 @@ class ExamMixin:
                         "answer": pair})
         return out
 
+    def same_file(self, eid, cid):
+        """The identical file (same SHA-256) in other cases. Only a pointer: no result or decision is carried over."""
+        here, out = {e["id"] for e in self.lineage_evidence(cid)}, []
+        for e in self.conn.execute("SELECT * FROM evidence WHERE sha256 = ? AND id != ? AND queue_status != 'removed' ORDER BY added_at",
+                                   (self.evidence(eid)["sha256"], eid)):
+            if e["id"] not in here:
+                o, d = self.outcome_of(e["id"]), self.latest_decision(e["id"], e["case_id"])
+                out.append({"id": e["id"], "case_id": e["case_id"], "label": self.full_label(e["id"], e["case_id"]),
+                            "name": e["original_name"], "outcome": o["outcome"] if o else None, "decision": d["value"] if d else None})
+        return out
+
     def save_copy(self, eid, cid, other, answer, note=""):
         cid = self._image_in(eid, cid)
         self._image_in(other, cid)
@@ -229,7 +240,14 @@ class ExamMixin:
         saved = self.exam_record("checklist", cid, eid, any_case=True) or {"source": "", "answers": {}}
         points = {"altered": [], "authentic": [], "check": []}
         add = lambda side, origin, text: points[side].append({"from": origin, "text": text})
-        if obs:
+        checked = (obs or {}).get("details", {}).get("checks")
+        if checked:
+            tag = " Not proof: read what this check cannot do."
+            for c in checked:
+                side = {"signal": "altered", "low": "authentic"}.get(c["finding"], "check")
+                weak = " Weak support: new kinds of fakes are missed." if side == "authentic" else tag if side == "altered" else ""
+                add(side, "AI models", f"{c['question']} {c['finding_text']}. {c['detail']}{weak}")
+        elif obs:
             votes = {}
             for m in obs["models"]:
                 votes.setdefault(m["vote"], []).append(m["name"])
@@ -264,8 +282,8 @@ class ExamMixin:
                 "source_fit": {"state": fit[0], "text": fit[1]} if fit else None, "answers": saved["answers"],
                 "checklist_by": saved.get("actor"), "checklist_at": saved.get("at"), "answered": len(saved["answers"]),
                 "questions": len(CHECKLIST), "points": points, "review": self.review(eid, cid),
-                "copies": self.similar_images(eid, cid),
-                "faces": (obs or {}).get("details", {}).get("other_faces", []),
+                "copies": self.similar_images(eid, cid), "same_file": self.same_file(eid, cid),
+                "faces": (obs or {}).get("details", {}).get("faces") or (obs or {}).get("details", {}).get("other_faces", []),
                 "needs_outside": [{"title": t, "text": x} for t, x in NEEDS_OUTSIDE]}
 
     def pending_work(self, cid):

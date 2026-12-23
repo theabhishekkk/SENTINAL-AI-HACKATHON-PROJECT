@@ -23,8 +23,12 @@ def make_engine():
         raise SystemExit("SENTINEL_ENGINE must be plugin or stub.")
     sys.path.insert(0, str(HERE.parent))
     from sentinel.plugin_engine import PluginEngine
+    from sentinel_ai import EngineConfig, SentinelEngine
+    config = EngineConfig()
+    if os.environ.get("SENTINEL_TRUFOR") == "0":          # its licence allows non-profit use only
+        config.enabled_plugins.remove("trufor_edit")
     print("Loading and testing the screening models. This can take a minute.", flush=True)
-    return PluginEngine()
+    return PluginEngine(SentinelEngine(config))
 
 
 app = create_app(os.environ.get("SENTINEL_DATA", str(HERE / "data")), engine=make_engine())

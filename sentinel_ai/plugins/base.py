@@ -3,9 +3,9 @@ from __future__ import annotations
 import math
 import time
 from abc import ABC, abstractmethod
-from typing import Dict, List, Optional, Tuple
+from typing import Callable, Dict, List, Optional, Sequence, Tuple
 
-from PIL import Image, ImageOps
+from PIL import Image
 
 from ..config import EngineConfig, PluginSpec
 from ..schemas import ModelPrediction
@@ -58,7 +58,7 @@ def validate_id2label(
 def check_scores(*scores: Optional[float]) -> None:
     """Reject NaN, infinity and values outside 0 to 1, so they count as a technical failure."""
     for score in scores:
-        if score is not None and not (math.isfinite(score) and 0.0 <= score <= 1.0):
+        if score is None or not (math.isfinite(score) and 0.0 <= score <= 1.0):
             raise ValueError(f"Model returned an invalid score ({score}).")
 
 
@@ -84,128 +84,47 @@ class BaseDetectorPlugin(ABC):
         Returns (fake_score_0_to_1, class_probabilities_dict).
         """
 
-    def predict_with_tta(
-        self,
-        working_rgb: Image.Image,
-        face_crop: Optional[Image.Image],
-        face_area_ratio: Optional[float] = None,
-    ) -> ModelPrediction:
+    def _prediction(self, status: str, started: float, **values) -> ModelPrediction:
+        return ModelPrediction(plugin_id=self.spec.plugin_id, model_version=self.spec.hf_model_id, required=self.spec.required,
+                               task=self.spec.task, status=status,
+                               latency_ms=round((time.perf_counter() - started) * 1000.0, 1), **values)
+
+    def predict(self, working_rgb: Image.Image, face_crops: Sequence[Image.Image] = (),
+                on_face: Optional[Callable[[int, int], None]] = None) -> ModelPrediction:
         """
-        Runs full-frame, horizontal-mirror, and (only if detected) face-crop views.
-        On wide shots (face < 8% of frame), face-centric models weight the face crop
-        and mirrored face crop heavily so downscaling doesn't destroy facial detail.
-        Never fabricates scores when unloaded or failing.
+        Whole-photo models score the photo once. Face models score every face crop, and the highest value counts.
+        on_face is called before each face, so a long group photo can be cancelled between faces.
+        Never makes up a score when the model is not loaded or fails.
         """
         t0 = time.perf_counter()
-        if not self._loaded:
-            try:
-                self.load()
-            except LabelMappingError as exc:
-                return ModelPrediction(
-                    plugin_id=self.spec.plugin_id,
-                    model_version=self.spec.hf_model_id,
-                    required=self.spec.required,
-                    weight=self.spec.weight,
-                    status="invalid_labels",
-                    views={"full": None, "mirror": None, "face": None, "weighted": None},
-                    error=str(exc),
-                )
-            except Exception as exc:
-                self._load_error = f"{exc.__class__.__name__}: {exc}"
-                return ModelPrediction(
-                    plugin_id=self.spec.plugin_id,
-                    model_version=self.spec.hf_model_id,
-                    required=self.spec.required,
-                    weight=self.spec.weight,
-                    status="unavailable",
-                    views={"full": None, "mirror": None, "face": None, "weighted": None},
-                    error=self._load_error,
-                )
-
         try:
-            full_score, full_probs = self.score_single_image(working_rgb)
-            mirror_score, _ = self.score_single_image(ImageOps.mirror(working_rgb))
-
-            face_score: Optional[float] = None
-            is_wide_shot = (face_area_ratio is not None) and (face_area_ratio < 0.08)
-
-            if face_crop is not None:
-                face_score, face_probs = self.score_single_image(face_crop)
-                if self.spec.view_mode == "face_centric" and is_wide_shot:
-                    face_mirror_score, _ = self.score_single_image(ImageOps.mirror(face_crop))
-                    weighted = (0.70 * face_score) + (0.20 * face_mirror_score) + (0.10 * full_score)
-                    full_probs = face_probs
-                else:
-                    active_weights = {
-                        "full": self.config.view_weights["full"],
-                        "mirror": self.config.view_weights["mirror"],
-                        "face": self.config.view_weights["face"],
-                    }
-                    w_sum = sum(active_weights.values())
-                    weighted = (
-                        full_score * active_weights["full"]
-                        + mirror_score * active_weights["mirror"]
-                        + face_score * active_weights["face"]
-                    ) / w_sum
+            if not self._loaded:
+                try:
+                    self.load()
+                except LabelMappingError:
+                    raise
+                except Exception as exc:
+                    self._load_error = f"{exc.__class__.__name__}: {exc}"
+                    return self._prediction("unavailable", t0, error=self._load_error)
+            if self.spec.task == "face":
+                if not face_crops:
+                    return self._prediction("not_applicable", t0)
+                results = []
+                for n, face in enumerate(face_crops, start=1):
+                    if on_face:
+                        on_face(n, len(face_crops))
+                    results.append(self.score_single_image(face))
             else:
-                active_weights = {
-                    "full": self.config.view_weights["full"],
-                    "mirror": self.config.view_weights["mirror"],
-                }
-                w_sum = sum(active_weights.values())
-                weighted = (
-                    full_score * active_weights["full"]
-                    + mirror_score * active_weights["mirror"]
-                ) / w_sum
-
-            check_scores(full_score, mirror_score, face_score, weighted)
-            if weighted >= self.config.cutoff_high:
-                vote = "flag"
-            elif weighted < self.config.cutoff_low:
-                vote = "clear"
-            else:
-                vote = "uncertain"
-
-            latency_ms = round((time.perf_counter() - t0) * 1000.0, 1)
-            return ModelPrediction(
-                plugin_id=self.spec.plugin_id,
-                model_version=self.spec.hf_model_id,
-                required=self.spec.required,
-                weight=self.spec.weight,
-                status="ok",
-                views={
-                    "full": round(full_score, 4),
-                    "mirror": round(mirror_score, 4),
-                    "face": round(face_score, 4) if face_score is not None else None,
-                    "weighted": round(weighted, 4),
-                },
-                class_probabilities={k: round(v, 4) for k, v in full_probs.items()},
-                vote=vote,
-                latency_ms=latency_ms,
-                error=None,
-            )
+                results = [self.score_single_image(working_rgb)]
+            check_scores(*(score for score, _ in results))
+            score, classes = max(results, key=lambda r: r[0])
+            return self._prediction("ok", t0, score=round(score, 4),
+                                    face_scores=[round(s, 4) for s, _ in results] if self.spec.task == "face" else [],
+                                    class_probabilities={k: round(v, 4) for k, v in classes.items()})
         except LabelMappingError as exc:
-            return ModelPrediction(
-                plugin_id=self.spec.plugin_id,
-                model_version=self.spec.hf_model_id,
-                required=self.spec.required,
-                weight=self.spec.weight,
-                status="invalid_labels",
-                views={"full": None, "mirror": None, "face": None, "weighted": None},
-                latency_ms=round((time.perf_counter() - t0) * 1000.0, 1),
-                error=str(exc),
-            )
+            return self._prediction("invalid_labels", t0, error=str(exc))
         except Exception as exc:
-            return ModelPrediction(
-                plugin_id=self.spec.plugin_id,
-                model_version=self.spec.hf_model_id,
-                required=self.spec.required,
-                weight=self.spec.weight,
-                status="error",
-                views={"full": None, "mirror": None, "face": None, "weighted": None},
-                latency_ms=round((time.perf_counter() - t0) * 1000.0, 1),
-                error=f"{exc.__class__.__name__}: {exc}",
-            )
+            return self._prediction("error", t0, error=f"{exc.__class__.__name__}: {exc}")
 
 
 class MockDetectorPlugin(BaseDetectorPlugin):

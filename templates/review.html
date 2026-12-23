@@ -24,7 +24,7 @@
     </div>
     <div class="outcome-meta">
       {% if report.score is not none %}
-        <span>Combined screening score</span>
+        <span>{{ 'Value of the deciding check' if report.checks else 'Combined screening score' }}</span>
         <strong>{{ '%.1f' | format(report.score * 100) }} / 100</strong>
       {% endif %}
       <span>{{ '%.2f' | format(report.elapsed_seconds) }} s total scan time</span>
@@ -52,6 +52,7 @@
 
       <section class="panel" aria-labelledby="model-heading">
         <h2 id="model-heading">Model signals</h2>
+        {% if report.checks %}<ul class="flags">{% for c in report.checks %}<li>{{ c.question }} {{ {'signal': 'Signal', 'low': 'Low signal', 'unclear': 'Unclear', 'not_checked': 'Not checked', 'failed': 'Failed'}[c.finding] }}. {{ c.detail }}</li>{% endfor %}</ul>{% endif %}
         <div class="table-scroll">
           <table>
             <thead><tr><th scope="col">Model</th><th scope="col">Full</th><th scope="col">Face</th><th scope="col">Mirror</th><th scope="col">Weighted</th><th scope="col">Vote</th></tr></thead>

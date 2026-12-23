@@ -11,13 +11,9 @@ def main() -> None:
     parser.add_argument("--artifacts", default=".evidence/cli_artifacts", help="Folder for ELA/FFT/blur PNG outputs.")
     parser.add_argument("--offline", action="store_true", help="Kept for older commands: runs are always offline now.")
     parser.add_argument("--prefetch", action="store_true", help="Download and cache enabled models locally. The only option that uses the network.")
-    parser.add_argument("--allow-no-face", action="store_true", help="Allow decisive scores on non-face scenes.")
     args = parser.parse_args()
 
-    cfg = EngineConfig(
-        local_files_only=not args.prefetch,
-        require_face_for_decisive=(not args.allow_no_face),
-    )
+    cfg = EngineConfig(local_files_only=not args.prefetch)
     engine = SentinelEngine(cfg)
 
     if args.prefetch:

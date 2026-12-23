@@ -5,12 +5,14 @@ import csv
 import json
 import math
 from collections import defaultdict
+from dataclasses import replace
 from pathlib import Path
 from typing import Dict, List, Optional
 
 from PIL import Image, ImageOps
 
 from sentinel_ai import EngineConfig, SentinelEngine
+from sentinel_ai.config import CHECK_RULES
 
 
 def run_eval(rows: List[Dict[str, str]], label: str, cfg: Optional[EngineConfig] = None,
@@ -21,6 +23,7 @@ def run_eval(rows: List[Dict[str, str]], label: str, cfg: Optional[EngineConfig]
         "misses": 0, "correct_clears": 0, "inconclusive": 0, "tech_failures": 0,
     })
     total_time = 0.0
+    photos = []
 
     for row in rows:
         res = engine.analyze(row["path"])
@@ -28,6 +31,8 @@ def run_eval(rows: List[Dict[str, str]], label: str, cfg: Optional[EngineConfig]
         g = stats[row["group"]]
         g["n"] += 1
         gt = row["ground_truth"].strip().lower()
+        photos.append({"path": row["path"], "group": row["group"], "ground_truth": gt, "outcome": res.outcome or res.status,
+                       "reason": res.primary_reason, "values": {c.task: c.score for c in res.checks}})
 
         if res.status != "COMPLETED":
             g["tech_failures"] += 1
@@ -52,30 +57,25 @@ def run_eval(rows: List[Dict[str, str]], label: str, cfg: Optional[EngineConfig]
     fail = sum(v["tech_failures"] for v in stats.values())
     total = len(rows)
     decisive = tp + fp + fn + tn
-
-    precision = round(tp / (tp + fp), 4) if (tp + fp) else None
-    recall = round(tp / (tp + fn), 4) if (tp + fn) else None
-    f1 = (
-        round(2 * precision * recall / (precision + recall), 4)
-        if (precision and recall and (precision + recall) > 0)
-        else None
-    )
+    fakes = sum(p["ground_truth"] == "fake" for p in photos)
 
     return {
         "run_label": label,
         "total_images": total,
         "decision_coverage": round(decisive / total, 4) if total else 0.0,
-        "decisive_precision": precision,
-        "decisive_recall": recall,
-        "decisive_f1": f1,
+        # Counts first. Fakes are divided by ALL fakes, so an Inconclusive or failed fake counts as not flagged.
+        "fakes_flagged": f"{tp} of {fakes}",
+        "real_photos_flagged": f"{fp} of {total - fakes}",
+        "fakes_called_no_strong_signal": f"{fn} of {fakes}",
         "inconclusive_count": inc,
         "technical_failure_count": fail,
         "avg_scan_time_sec": round(total_time / total, 3) if total else 0.0,
-        "false_alarm_range_95": error_range(fp, fp + tn),
-        "miss_range_95": error_range(fn, fn + tp),
-        "too_small_to_rely_on": min(fp + tn, fn + tp) < MIN_PER_CLASS,
-        "note": "Ranges count only photos that got a firm result. Copies of one photo are not independent photos.",
+        "false_alarm_range_95": error_range(fp, total - fakes),
+        "fakes_flagged_range_95": error_range(tp, fakes),
+        "too_small_to_rely_on": min(fakes, total - fakes) < MIN_PER_CLASS,
+        "note": "Ranges use every photo, including Inconclusive and failed ones. Copies of one photo are not independent photos.",
         "by_group": dict(stats),
+        "photos": photos,
     }
 
 
@@ -133,14 +133,15 @@ def main() -> None:
     if args.variants:
         rows += make_variants(rows, args.variants)
 
-    report = {"sentinel_ensemble": run_eval(rows, "sentinel_3model_ensemble", EngineConfig(local_files_only=True))}
+    report = {"sentinel_checks": run_eval(rows, "separate checks", EngineConfig(local_files_only=True))}
     if args.baseline:
+        # One model, the whole photo, one cutoff. It gets no face requirement, so the comparison is fair.
         report["baseline_dima806"] = run_eval(rows, "dima806_baseline", EngineConfig(
-            enabled_plugins=["dima806_baseline"], min_required_models_ok=1, diagnostic_weight=0.0, ai_weight=1.0,
-            require_face_for_decisive=False, local_files_only=True))
+            enabled_plugins=["dima806_baseline"], local_files_only=True,
+            rules={"origin": replace(CHECK_RULES["origin"], flag_at=0.5, clear_below=0.5)}))
     Path(args.out).parent.mkdir(parents=True, exist_ok=True)
     Path(args.out).write_text(json.dumps(report, indent=2), encoding="utf-8")
-    print(json.dumps(report, indent=2))
+    print(json.dumps({name: {k: v for k, v in run.items() if k != "photos"} for name, run in report.items()}, indent=2))
     print(f"Saved to {args.out}")
 
 

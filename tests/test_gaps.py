@@ -45,9 +45,9 @@ def states(raw, name="a.jpg"):
 
 
 def engine(scores=(0.1, 0.1, 0.1), **config):
-    config = EngineConfig(**{"require_face_for_decisive": False, **config})
-    return SentinelEngine(config, custom_plugins=[MockDetectorPlugin(PluginSpec(f"mock_{i}", f"mock/model-{i}", w), config, s, False)
-                                                  for i, (s, w) in enumerate(zip(scores, (0.40, 0.35, 0.25)))])
+    config = EngineConfig(**config)
+    return SentinelEngine(config, custom_plugins=[MockDetectorPlugin(PluginSpec(f"mock_{i}", f"mock/model-{i}", task=t), config, s, False)
+                                                  for i, (s, t) in enumerate(zip(scores, ("origin", "origin", "face")))])
 
 
 @pytest.fixture
@@ -272,9 +272,10 @@ def test_images_from_an_older_version_are_checked_when_opened(lab):
     assert backend.conn.execute("SELECT 1 FROM file_checks").fetchone()
 
 
-def test_a_signal_on_another_face_stops_a_clean_result(tmp_path, monkeypatch):
+def test_a_signal_on_another_face_flags_the_photo(tmp_path, monkeypatch):
     import sentinel_ai.quality as quality
-    monkeypatch.setattr(quality, "find_faces", lambda image, config: ([(20, 20, 200, 200), (400, 40, 120, 120), (300, 300, 20, 20)], "test"))
+    monkeypatch.setattr(quality, "find_faces", lambda image, config: (
+        [(20, 20, 200, 200), (400, 40, 120, 120), (300, 300, 20, 20)] if image.width > 600 else [], "test"))
 
     class SeesSmallFace(MockDetectorPlugin):
         def score_single_image(self, image):
@@ -286,9 +287,9 @@ def test_a_signal_on_another_face_stops_a_clean_result(tmp_path, monkeypatch):
     case = backend.create_case("Group")
     eid = backend.confirm(case, [backend.stage_file(case, "a.jpg", encode(scene(), quality=95))["staging_id"]])[0][0]
     backend.run_next()
-    assert backend.outcome_of(eid)["outcome"] == "Inconclusive" and "face 2" in backend.outcome_of(eid)["reason"]
+    assert backend.outcome_of(eid)["outcome"] == "Flag for Review" and "face 2" in backend.outcome_of(eid)["reason"]
     page = app.test_client().get(f"/cases/{case}/review").text
-    assert "Other faces in this photo" in page and "Not checked, too small or too many: 1" in page
+    assert "Faces checked" in page and "/plot/face_2" in page and "Not checked, too small or too many: 1" in page
 
 
 # ------------------------------------------------------------------ accuracy test
@@ -304,3 +305,4 @@ def test_accuracy_script_counts_errors_per_group(tmp_path):
     report = run_eval(rows, "mock", engine=engine((0.9, 0.9, 0.9), heavy_compression_inconclusive=False))
     group = report["by_group"]["original"]
     assert group["false_alarms"] == 1 and group["correct_flags"] == 1 and report["too_small_to_rely_on"]
+    assert report["fakes_flagged"] == "3 of 3" and report["real_photos_flagged"] == "3 of 3" and len(report["photos"]) == 6

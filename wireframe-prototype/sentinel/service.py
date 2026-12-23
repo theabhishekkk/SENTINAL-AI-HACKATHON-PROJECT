@@ -26,7 +26,7 @@ from .terminal import show, show_screening
 
 FORMATS = {"JPEG": "jpg", "PNG": "png", "WEBP": "webp"}
 MAX_BYTES = 20 * 1024 * 1024
-MAX_PIXELS = 24_000_000
+MAX_PIXELS = 64_000_000
 WORKING_SIDE = 1400
 EXIF_FIELDS = {271: "Camera make", 272: "Camera model", 305: "Software", 306: "Image modification time",
                36867: "Capture time", 36868: "Digitized time"}      # GPS and serial numbers left out
@@ -263,7 +263,7 @@ class Backend(ExamMixin):
                 if fmt not in FORMATS:
                     raise Invalid("Not supported")
                 if img.width * img.height > MAX_PIXELS:
-                    raise Invalid("Larger than 24 megapixels")
+                    raise Invalid("Larger than 64 megapixels")
                 if getattr(img, "n_frames", 1) > 1:
                     raise Invalid("Not a single still image")
                 img.load()

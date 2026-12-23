@@ -18,11 +18,11 @@
     <ul class="model-list">
       {% for n, r, w in models %}
         <li><strong>{{ n }}</strong>
-          <span class="small muted"><a href="https://huggingface.co/{{ r }}" rel="noopener">{{ r }}</a>  ·  weight {{ w }}</span>
+          <span class="small muted"><a href="https://{{ 'github.com' if r.startswith('grip-unina/') else 'huggingface.co' }}/{{ r }}" rel="noopener">{{ r }}</a>  ·  {{ w if w is string else 'weight ' ~ w }}</span>
           {% if model_states %}<span class="small {{ 'status-ok' if models_loaded else 'status-warn' }}">{{ model_states.get(r, '') }}</span>{% endif %}</li>
       {% endfor %}
     </ul>
-    <p class="small muted">Combined {% for n, r, w in models %}{{ '%.2f'|format(w) }}{{ ' / ' if not loop.last }}{% endfor %} into one score</p>
+    {% if models and models[0][2] is string %}<p class="small muted">Each model answers one question. A signal on one question is enough to flag; different questions are never averaged.</p>{% else %}<p class="small muted">Combined {% for n, r, w in models %}{{ '%.2f'|format(w) }}{{ ' / ' if not loop.last }}{% endfor %} into one score</p>{% endif %}
     {% if self_test %}<p class="small muted">{{ self_test }}</p>{% endif %}
     <p class="small {{ 'status-ok' if models_loaded else 'status-warn' }}">{{ model_status }}</p>
   </section>

@@ -118,7 +118,6 @@ class CommForOnnxPlugin(BaseDetectorPlugin):
         raw_out = self.session.run(None, {self.input_name: tensor})[0]
         raw_logit = float(np.asarray(raw_out).reshape(-1)[0])
 
-        temp = max(float(self.config.temperature), 1e-4)
-        calibrated_logit = (self.slope * raw_logit + self.intercept) / temp
+        calibrated_logit = self.slope * raw_logit + self.intercept
         fake_prob = _stable_sigmoid(calibrated_logit)
         return fake_prob, {"AI-generated": fake_prob, "real": 1.0 - fake_prob}

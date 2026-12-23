@@ -1,0 +1,11 @@
+# Only for tools/convert_models.py, in its own environment. The app itself does not need these.
+torch>=2.6,<3
+torchvision>=0.21,<1
+transformers>=5.20,<6
+onnx>=1.18
+onnxscript>=0.5
+onnxruntime>=1.22,<2
+safetensors>=0.5
+huggingface_hub
+pillow>=11,<13
+numpy>=1.26,<3

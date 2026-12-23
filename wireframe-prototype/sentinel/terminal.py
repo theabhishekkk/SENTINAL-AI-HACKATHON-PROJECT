@@ -6,25 +6,35 @@ def number(value, digits=2):
     return "-" if value is None else f"{value:.{digits}f}" if isinstance(value, float) else str(value)
 
 
-def screening_text(label, name, data, checks, outcome, reason, combined, strength, thresholds, simulated=False):
-    details, facts = data.get("details", {}), data["diagnostics"]
-    quality, agreement = details.get("quality") or {}, details.get("agreement") or {}
-    out = ["", "=" * 78, f"SCREENING RESULT  {label}  {name}" + ("  (SIMULATED)" if simulated else ""), "=" * 78,
-           f"Outcome         {outcome}  (strength: {strength})", f"Reason          {reason}",
-           f"Combined value  {number(combined, 4)}  (0 to 1, not a probability)",
+def combined_text(data, combined, thresholds):
+    """The simulated engine still gives one combined value from three models."""
+    out = [f"Combined value  {number(combined, 4)}  (0 to 1, not a probability)",
            "Cutoffs         " + ", ".join(f"{k.replace('_', ' ')} {v}" for k, v in thresholds.items() if not isinstance(v, dict)),
            "", "AI MODELS", f"  {'Model':<34}{'Weight':>7}{'Full':>7}{'Face':>7}{'Mirror':>8}{'Value':>8}  Vote"]
     for m in data["models"]:
         v = m["views"]
         out.append(f"  {m['name'][:33]:<34}{number(m['weight']):>7}{number(v.get('Full')):>7}{number(v.get('Face')):>7}"
                    f"{number(v.get('Mirrored')):>8}{number(m['score'], 4):>8}  {m['vote']}")
-    if agreement:
-        out.append(f"  Models {agreement['status']}, spread {number(agreement['spread'])} (limit {number(agreement['threshold'])})")
-    for f in details.get("other_faces", []):
-        out.append(f"  Face {f['face']} on its own: {number(f['value'], 4)}  {f['vote']}")
-    out += ["", "FORENSIC VALUES",
+    return out
+
+
+def screening_text(label, name, data, checks, outcome, reason, combined, strength, thresholds, simulated=False):
+    details, facts = data.get("details", {}), data["diagnostics"]
+    quality = details.get("quality") or {}
+    checks_run = details.get("checks")
+    out = ["", "=" * 78, f"SCREENING RESULT  {label}  {name}" + ("  (SIMULATED)" if simulated else ""), "=" * 78,
+           f"Outcome         {outcome}  (strength: {strength})", f"Reason          {reason}"]
+    if checks_run:
+        out += ["", "AI CHECKS (each has its own cutoffs; never averaged; values are not probabilities)",
+                f"  {'Question':<44}{'Value':>8}{'Low <':>8}{'Signal':>8}  Finding"]
+        out += [f"  {c['question'][:43]:<44}{number(c['score'], 4):>8}{number(c['clear_below']):>8}{number(c['flag_at']):>8}  {c['finding_text']}"
+                for c in checks_run]
+        out += ["", "MODELS"] + [f"  {m['name'][:33]:<34}{m['check'][:18]:<20}{number(m['score'], 4):>8}  {m['vote']}" for m in data["models"]]
+        out += [f"  Face {f['face']}: {number(f['value'], 4)}  {f['vote']}" for f in details.get("faces", [])]
+    else:
+        out += combined_text(data, combined, thresholds)
+    out += ["", "FORENSIC VALUES (for looking only, not scored)",
             f"  ELA face/background ratio  {number(facts.get('ela_mean'))}",
-            f"  ELA score (0 to 1)         {number(facts.get('signal'), 4)}",
             f"  Noise residual             {number(facts.get('blur_mismatch'))}"]
     if quality:
         out += ["", "PHOTO QUALITY", f"  Good enough for a firm result  {'yes' if quality['suitable_for_decisive'] else 'NO'}",

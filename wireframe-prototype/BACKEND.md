@@ -30,10 +30,10 @@ images only online. The old Lambda demo (`app.py`) stays as a fallback.
 | Stage | Where | Built |
 |---|---|---|
 | P0 Case creation | `service.create_case`, `status`, `search`, `reopen` | Case ID assigned on Create case in the same transaction (Q11); title required, description optional (Q5); status worked out in the order Closed, New, Pending Analysis, Pending Review (P0-C2); loose Case ID search, a parent's ID finds its children (Q18); reopen to continue, or a child case that inherits evidence (Q4) |
-| P1 Intake & validation | `service.stage_file` | Files are held in staging and checked: JPEG, PNG or WebP; up to 20 MB; up to 24 megapixels; one still frame; readable. Duplicates are checked against the case and the same Upload page. Nothing is registered before confirm |
+| P1 Intake & validation | `service.stage_file` | Files are held in staging and checked: JPEG, PNG or WebP; up to 20 MB; up to 64 megapixels (above 24 the models use a smaller working copy); one still frame; readable. Duplicates are checked against the case and the same Upload page. Nothing is registered before confirm |
 | P2 Evidence registration | `service.confirm` | On the one confirm (Q7, Q13): Evidence ID, SHA-256 of the original bytes, EXIF (no GPS or serial numbers) with warnings, read-only original, an image node in the evidence graph, and the Requested for link when Upload was opened from W09 (same case only) |
 | P3 + P4 Screening | `screening.py` (abstract), `service.run_next` | One queue, one image at a time, in confirm order; pause after this image, resume next in line, cancel, start again (P4-C4). The stored file is re-checked against its SHA-256 first, then the working copy is made (orientation fixed, RGB, longest side 1,400 px). An error retries once, then the image fails and the queue moves on. The queue survives a restart. Each image records the engine settings it was screened with |
-| P5 Outcome | `engine.decide` | The plugin's four gates (see The screening engine). For the stub, `outcome.decide`: 45/35/20 ensemble, 92/8 blend with the forensic signal; at or below 0.35 No Strong Signal, at or above 0.65 with agreement Flag for Review, otherwise Inconclusive; strength strong, moderate or weak (P4-C2) |
+| P5 Outcome | `engine.decide` | The plugin's own rules (see The screening engine). For the stub, `outcome.decide`: 45/35/20 ensemble, 92/8 blend with the forensic signal; at or below 0.35 No Strong Signal, at or above 0.65 with agreement Flag for Review, otherwise Inconclusive; strength strong, moderate or weak (P4-C2) |
 | P6 Decision & record | `service.decide`, `request_evidence`, `close` | Decisions are kept apart from the AI outcome and are append-only. Save decision is per image and never closes the case; a child case saves its own decisions on inherited images (BE-09). Finalise case (`close`) is its own action: No Further Action needs every image decided, and an image whose newest decision is Additional evidence requested still counts as undecided; Refer for examination can be chosen earlier (BU-01). Evidence requests store the reason, the items and who asked, and flag the case Awaiting Additional Evidence until evidence is confirmed or the case closes (BU-05) |
 | P7 Reports | `service.report`, `image_report` | Case JSON report, and an image report for W08's Download JSON. The case report with every hash, observation, outcome, decision, request and the full history; the export is logged. The PDF is the browser's print of the report page |
 
@@ -57,8 +57,10 @@ another case; Requested for stays inside one case.
 
 ## The screening engine
 
-`sentinel/plugin_engine.py` runs `sentinel_ai` and maps its result into an `Observation`. The plugin's own gates
-choose the outcome (cutoffs 0.40 / 0.75, disagreement at 0.30), so `outcome.py` applies only to the stub. A model
+`sentinel/plugin_engine.py` runs `sentinel_ai` and maps its result into an `Observation`. Its own rules
+(`sentinel_ai/decision.py`) choose the outcome, so `outcome.py` applies only to the stub. Each check answers one question
+against its own cutoffs and checks are never averaged; one signal is enough to flag. `details.checks` holds the answers.
+See `docs/screening-checks.md`. Results saved by engine 0.1.0 (three views, weights, agreement) still open as they were. A model
 that can't load puts the image back in the queue. An invalid score is retried once, then the image is Failed. An
 image the plugin can't accept (under 128 px) is Failed at once with the reason. Tests: `python -m pytest tests` from
 the repo root.
@@ -112,8 +114,8 @@ OpenCV; says "Not available" without them). Tests: `tests/test_gaps.py` in the r
 - The second reviewer must have a different name from the investigator. There is no sign-in, so the name is typed.
 - Images screened before this version are checked the first time they are opened (`file_checks`).
 - Every close keeps the JSON report as a numbered version (`final_reports`) that is never changed.
-- Group photos: up to 4 more faces are screened one by one. They don't enter the combined value, but a signal, or a
-  face that could not be checked, turns "No Strong Signal" into Inconclusive.
+- Every suitable face, up to 5 and largest first, gets the face-swap check on its own. The highest value counts.
+- The identical file (same SHA-256) in another case is pointed out. No result or decision is carried over.
 - Pixel cutoffs were set on 9 pictures with known changes. That is not an accuracy test.
 - C2PA: only the presence of Content Credentials is read. The signature is not verified.
 

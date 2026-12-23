@@ -50,7 +50,8 @@
           <p>{{ r.why }}</p>
           {% if r.limitations %}<ul class="plain small">{% for l in r.limitations %}<li>{{ l }}</li>{% endfor %}</ul>{% endif %}
         </div>
-        {% if selected.exam is defined %}<div class="outcome-meta"><span>Models</span><strong>{{ 'Agree' if r.agree else 'Disagree' }}</strong><span>Scan time  {{ r.scan_time }} s</span></div>
+        {% if r.checks %}<div class="outcome-meta"><span>Checks run</span><strong>{{ r.checks|rejectattr('finding', 'equalto', 'not_checked')|list|length }} of {{ r.checks|length }}</strong><span>Scan time  {{ r.scan_time }} s</span></div>
+        {% elif selected.exam is defined %}<div class="outcome-meta"><span>Models</span><strong>{{ 'Agree' if r.agree else 'Disagree' }}</strong><span>Scan time  {{ r.scan_time }} s</span></div>
         {% else %}<div class="outcome-meta"><span>Combined score</span><strong>{{ r.combined }} / 100</strong><span>Scan time  {{ r.scan_time }} s</span></div>{% endif %}
       </section>
       {% endif %}
@@ -67,8 +68,9 @@
           </div>
           <dl class="compare-rows">
             <div><dt>Outcome</dt><dd>{{ er.outcome }}  →  {{ r.outcome }}</dd></div>
-            {% if r.value is defined %}<div><dt>Combined value (0 to 1)</dt><dd>{{ er.value|pct }}  →  {{ r.value|pct }}</dd></div>{% else %}<div><dt>Combined score</dt><dd>{{ er.combined }}  →  {{ r.combined }} / 100</dd></div>{% endif %}
-            <div><dt>Models agree</dt><dd>{{ 'Yes' if er.agree else 'No' }}  →  {{ 'Yes' if r.agree else 'No' }}</dd></div>
+            {% if r.checks %}{% for c in r.checks %}{% set old = (er.checks or [])|selectattr('task', 'equalto', c.task)|list|first %}<div><dt>{{ c.name }}</dt><dd>{% if old %}{{ old.finding_text }}{% if old.score is not none %} ({{ old.score|pct }}){% endif %}{% else %}Earlier version{% endif %}  →  {{ c.finding_text }}{% if c.score is not none %} ({{ c.score|pct }}){% endif %}</dd></div>{% endfor %}
+            {% elif r.value is defined %}<div><dt>Combined value (0 to 1)</dt><dd>{{ er.value|pct }}  →  {{ r.value|pct }}</dd></div>{% else %}<div><dt>Combined score</dt><dd>{{ er.combined }}  →  {{ r.combined }} / 100</dd></div>{% endif %}
+            {% if not r.checks %}<div><dt>Models agree</dt><dd>{{ 'Yes' if er.agree else 'No' }}  →  {{ 'Yes' if r.agree else 'No' }}</dd></div>{% endif %}
             <div><dt>Image quality</dt><dd>{% if r.quality and er.quality %}{{ 'Good enough' if er.quality.suitable_for_decisive else 'Not good enough' }}  →  {{ 'Good enough' if r.quality.suitable_for_decisive else 'Not good enough' }}{% else %}Not measured yet{% endif %}</dd></div>
           </dl>
         </div>
@@ -77,27 +79,24 @@
       {% endif %}
 
       <section class="panel pad">
-        <h2>Image diagnostics</h2>
-        {% if failed %}
-          <p class="muted">No results: screening failed for this image.<br>Retry puts it back at the end of the queue.<br>You can still record a decision on it.</p>
-        {% else %}
-        <div class="image-grid four">
-          <figure>{% if mode == "local" and selected.image_url %}<img class="tile" src="{{ selected.image_url }}" alt="{{ selected.name }}">{% else %}<div class="ph">{{ selected.name }}</div>{% endif %}<figcaption>Original</figcaption></figure>
-          {% set plots = r.plots or {} %}
-          <figure>{% if plots.face %}<img class="tile" src="{{ plots.face }}" alt="Face crop">{% else %}<div class="ph face">{{ 'Face region' if r.face_found else 'No face found' }}</div>{% endif %}<figcaption>Face crop</figcaption></figure>
-          <figure>{% if plots.ela %}<a href="{{ plots.ela }}" target="_blank" rel="noopener"><img class="tile" src="{{ plots.ela }}" alt="Compression (ELA) view"></a>{% else %}<div class="ph heat">ELA {{ r.ela }}</div>{% endif %}<figcaption>Diagnostic A · compression (ELA){% if plots.ela %} · {{ r.ela }}{% endif %}</figcaption></figure>
-          <figure>{% if plots.noise %}<a href="{{ plots.noise }}" target="_blank" rel="noopener"><img class="tile" src="{{ plots.noise }}" alt="Noise residual view"></a>{% else %}<div class="ph noise">Noise {{ r.noise }}</div>{% endif %}<figcaption>Diagnostic B · noise residual{% if plots.noise %} · {{ r.noise }}{% endif %}</figcaption></figure>
-        </div>
-        {% if plots.fft %}<p class="muted small"><a href="{{ plots.fft }}" target="_blank" rel="noopener">Open the frequency spectrum (FFT)</a>  ·  shown for inspection, not scored</p>{% endif %}
-        {% endif %}
-      </section>
-
-      {% if selected.exam is defined %}{% include "_exam_main.html" %}{% endif %}
-
-      <section class="panel pad">
-        <h2>AI model predictions</h2>
+        <h2>{{ 'What was checked' if r and r.checks else 'AI model predictions' }}</h2>
         {% if failed %}
           <p class="muted">No predictions: screening failed for this image.</p>
+        {% elif r.checks %}
+        <ul class="ai-checks">
+          {% for c in r.checks %}<li class="{{ c.finding }}">
+            <div class="row-between"><strong>{{ c.question }}</strong><span class="finding">{{ c.finding_text }}</span></div>
+            {% if c.score is not none %}<div class="gauge" role="img" aria-label="Value {{ c.score|pct }}. Low below {{ c.clear_below|pct }}, signal from {{ c.flag_at|pct }}."><i style="width: {{ (c.score * 100)|round(1) }}%"></i><b style="left: {{ (c.clear_below * 100)|round(1) }}%"></b><b style="left: {{ (c.flag_at * 100)|round(1) }}%"></b></div>{% endif %}
+            <p>{{ c.detail }}</p>
+            <p class="muted small">{{ c.limitation }}</p></li>{% endfor %}
+        </ul>
+        {% if r.plots.edit_map and r.checks|selectattr('task', 'equalto', 'edit')|rejectattr('finding', 'equalto', 'low')|list %}<div class="image-grid three"><figure><a href="{{ r.plots.edit_map }}" target="_blank" rel="noopener"><img class="tile" src="{{ r.plots.edit_map }}" alt="Possible edited areas"></a><figcaption>Possible edited areas (red). Look at them; they can be wrong.</figcaption></figure></div>{% endif %}
+        <details class="more"><summary>Model details</summary>
+        <div class="table-wrap"><table>
+          <thead><tr><th>Model</th><th>Check</th><th>Value</th><th>Reading</th></tr></thead>
+          <tbody>{% for m in r.models %}<tr><th>{{ m.name }}<small>{{ m.repo }}</small></th><td>{{ m.check }}</td><td>{{ m.weighted|pct }}</td><td>{{ m.vote }}</td></tr>{% endfor %}</tbody>
+        </table></div></details>
+        <p class="muted small">Each check has its own scale and its own two cutoffs (the marks on its bar). Checks are never averaged: one signal is enough to flag. Values run from 0 to 1 and are not probabilities or accuracy.</p>
         {% else %}
         <div class="table-wrap">
           <table>
@@ -114,6 +113,25 @@
         {% if r.value is defined %}<p class="muted small">Combined value {{ r.value|pct }}. Values run from 0 to 1 and are not probabilities.{% if not simulated %} When the face is small in the photo, SigLIP2 counts mostly the face view.{% endif %}</p>{% endif %}
         {% endif %}
       </section>
+
+      <section class="panel pad">
+        <h2>Image diagnostics</h2>
+        {% if failed %}
+          <p class="muted">No results: screening failed for this image.<br>Retry puts it back at the end of the queue.<br>You can still record a decision on it.</p>
+        {% else %}
+        <div class="image-grid four">
+          <figure>{% if mode == "local" and selected.image_url %}<img class="tile" src="{{ selected.image_url }}" alt="{{ selected.name }}">{% else %}<div class="ph">{{ selected.name }}</div>{% endif %}<figcaption>Original</figcaption></figure>
+          {% set plots = r.plots or {} %}
+          <figure>{% if plots.face %}<img class="tile" src="{{ plots.face }}" alt="Face crop">{% else %}<div class="ph face">{{ 'Face region' if r.face_found else 'Face too small to check' if r.quality and r.quality.face.face_count else 'No face found' }}</div>{% endif %}<figcaption>Face crop</figcaption></figure>
+          <figure>{% if plots.ela %}<a href="{{ plots.ela }}" target="_blank" rel="noopener"><img class="tile" src="{{ plots.ela }}" alt="Compression (ELA) view"></a>{% else %}<div class="ph heat">ELA {{ r.ela }}</div>{% endif %}<figcaption>Diagnostic A · compression (ELA){% if plots.ela %} · {{ r.ela }}{% endif %}</figcaption></figure>
+          <figure>{% if plots.noise %}<a href="{{ plots.noise }}" target="_blank" rel="noopener"><img class="tile" src="{{ plots.noise }}" alt="Noise residual view"></a>{% else %}<div class="ph noise">Noise {{ r.noise }}</div>{% endif %}<figcaption>Diagnostic B · noise residual{% if plots.noise %} · {{ r.noise }}{% endif %}</figcaption></figure>
+        </div>
+        {% if plots.fft %}<p class="muted small"><a href="{{ plots.fft }}" target="_blank" rel="noopener">Open the frequency spectrum (FFT)</a>  ·  shown for inspection, not scored</p>{% endif %}
+        {% if r.checks %}<p class="muted small">These views are for looking only and never change the outcome. Bright areas in the ELA view are not a map of edits: edges, text and fine detail are bright in untouched photos too.</p>{% endif %}
+        {% endif %}
+      </section>
+
+      {% if selected.exam is defined %}{% include "_exam_main.html" %}{% endif %}
     </div>
 
     <aside class="review-side">

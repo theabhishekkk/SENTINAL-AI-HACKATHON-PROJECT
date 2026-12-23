@@ -5,18 +5,26 @@
 <h4>{{ e.id|evid(case=e.case_id) }}  ·  {{ e.name }}</h4>
 {% if e.result %}
 <p><strong>{{ e.result.outcome }}.</strong> {{ e.result.why }}</p>
+{% if e.result.checks %}
+<table><thead><tr><th>Question</th><th>Finding</th><th>Value</th><th>Low below / signal from</th><th>Detail</th></tr></thead><tbody>
+{% for c in e.result.checks %}<tr><td>{{ c.question }}</td><td>{{ c.finding_text }}</td><td class="num">{{ c.score|pct if c.score is not none else '—' }}</td><td class="num">{{ c.clear_below|pct }} / {{ c.flag_at|pct }}</td><td>{{ c.detail }} <span class="small">{{ c.limitation }}</span></td></tr>{% endfor %}
+</tbody></table>
+<p class="small">Models: {% for m in e.result.models %}{{ m.name }} ({{ m.repo }}{% if m.revision %} @ {{ m.revision[:10] }}{% endif %}) {{ m.weighted|pct }}{{ '; ' if not loop.last }}{% endfor %}. Each check has its own scale. Values are never averaged across checks, and they are not probabilities and not accuracy.</p>
+{% else %}
 <table><thead><tr><th>Model</th><th>Full</th><th>Face</th><th>Mirror</th><th>Weighted</th><th>Vote</th></tr></thead><tbody>
 {% for m in e.result.models %}<tr><td>{{ m.name }}<br><span class="small">{{ m.repo }}{% if m.revision %} @ {{ m.revision[:10] }}{% endif %}</span></td><td class="num">{{ m.views.full|pct }}</td><td class="num">{{ m.views.face|pct }}</td><td class="num">{{ m.views.mirror|pct }}</td><td class="num">{{ m.weighted|pct }}</td><td class="num">{{ m.vote }}</td></tr>{% endfor %}
 </tbody></table>
 <p class="small">Model values run from 0 to 1. They are not probabilities and not accuracy. Combined value {{ e.result.value|pct }}{% if thresholds.no_strong_signal_below is defined %}; cutoffs {{ thresholds.no_strong_signal_below|pct }} and {{ thresholds.flag_for_review_at_or_above|pct }}{% endif %}.{% if not simulated %} When the face is small in the photo, SigLIP2 counts mostly the face view.{% endif %}</p>
+{% endif %}
 {% if e.result.limitations %}<p><strong>Limits:</strong></p><ul>{% for l in e.result.limitations %}<li>{{ l }}</li>{% endfor %}</ul>{% endif %}
 {% elif e.status == 'failed' %}<p>Screening failed: {{ e.failure }}. This is not a clean result.</p>{% else %}<p>Not analysed yet.</p>{% endif %}
-{% if x.faces %}<p><strong>Other faces:</strong> {% for f in x.faces %}face {{ f.face }} {{ f.vote|lower }}{% if f.value is not none %} ({{ f.value|pct }}){% endif %}{{ '; ' if not loop.last }}{% endfor %}.</p>{% endif %}
+{% if x.faces %}<p><strong>{{ 'Faces' if e.result and e.result.checks else 'Other faces' }}:</strong> {% for f in x.faces %}face {{ f.face }} {{ f.vote|lower }}{% if f.value is not none %} ({{ f.value|pct }}){% endif %}{{ '; ' if not loop.last }}{% endfor %}.</p>{% endif %}
 <table class="points"><thead><tr><th>Fits “not authentic”</th><th>Fits “authentic”</th><th>Needs a closer look</th></tr></thead><tbody><tr>
 {% for side in ['altered', 'authentic', 'check'] %}<td>{% for p in x.points[side] %}<p><b>{{ p.from }}:</b> {{ p.text }}</p>{% else %}Nothing recorded{% endfor %}</td>{% endfor %}</tr></tbody></table>
 <p><strong>File and pixel checks</strong></p>
 <ul>{% for f in x.checks %}<li>{{ f.title }}: {{ f.text }}</li>{% endfor %}</ul>
 {% if x.source %}<p><strong>Claimed source:</strong> {{ x.source }}. {{ x.source_fit.text if x.source_fit }}</p>{% endif %}
+{% if x.same_file %}<p><strong>Same file in another case:</strong> {% for s in x.same_file %}{{ s.label }}{{ ", " if not loop.last }}{% endfor %}.</p>{% endif %}
 {% for c in x.copies %}<p><strong>Looks like {{ c.id|evid }}:</strong> {{ c.answer.answer ~ ' (' ~ c.answer.actor ~ ')' if c.answer else 'not confirmed' }}. Differs in: {{ c.rows|rejectattr('same')|map(attribute='what')|join(', ') or 'nothing listed' }}.</p>{% endfor %}
 <p><strong>Scene checklist:</strong> {{ x.answered }} of {{ x.questions }} answered{% if x.checklist_by %} by {{ x.checklist_by }}{% endif %}.{% for key, title, q in exam_checklist %}{% if key in x.answers %} {{ title }}: {{ x.answers[key].answer|lower }}.{% endif %}{% endfor %}</p>
 <p><strong>Decision:</strong> {% if e.decision %}{{ e.decision.value }}  ·  {{ e.decision.by }}  ·  {{ e.decision.at|when }}{% if e.decision.note %}<br>Note: {{ e.decision.note }}{% endif %}{% else %}none saved{% endif %}</p>
@@ -27,4 +35,4 @@
 {% if pending %}<ul>{% for p in pending %}<li>{{ p }}</li>{% endfor %}</ul>{% else %}<p>Nothing is open.</p>{% endif %}
 <h3>9. What this report cannot settle</h3>
 <ul>{% for t, text in needs_outside %}<li>{{ t }}: {{ text }}</li>{% endfor %}</ul>
-<p class="small">Screening supports the investigator's judgement. It does not prove that a photo is real or altered. File, pixel and model checks have not been tested on a labelled set.</p>
+<p class="small">Screening supports the investigator's judgement. It does not prove that a photo is real or altered. The model cutoffs were chosen on a small practice set, and the file and pixel checks have not been tested on a labelled set.</p>

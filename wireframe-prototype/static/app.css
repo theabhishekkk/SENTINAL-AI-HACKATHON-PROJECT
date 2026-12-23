@@ -414,3 +414,18 @@ td.no-match .button { display: inline-flex; }
 .paper h4 { margin: 10px 0 2px; font-size: .9rem; }
 .report-image { display: grid; gap: 6px; border-top: 1px solid #ccd5de; padding-top: 6px; overflow-wrap: anywhere; }
 @media (max-width: 860px) { .copy, .image-grid.three { grid-template-columns: 1fr; } .checks li { grid-template-columns: 1fr; gap: 2px; } }
+
+/* W08: one row per question, each with its own scale and cutoffs. */
+.ai-checks { list-style: none; margin: 0; padding: 0; display: grid; }
+.ai-checks li { padding: 12px 0; border-top: 1px solid var(--line); }
+.ai-checks li:first-child { border-top: 0; }
+.ai-checks p { margin: 4px 0 0; }
+.ai-checks .finding { font-size: .82rem; font-weight: 600; color: var(--muted); white-space: nowrap; }
+.ai-checks .signal .finding { color: var(--red); }
+.ai-checks .unclear .finding { color: var(--amber); }
+.ai-checks .low .finding { color: var(--mint); }
+.gauge { position: relative; height: 8px; margin: 8px 0; border-radius: 4px; background: var(--line); }
+.gauge i { position: absolute; inset: 0 auto 0 0; border-radius: 4px; background: var(--mint); }
+.gauge b { position: absolute; top: -3px; width: 2px; height: 14px; background: var(--text); }
+.signal .gauge i { background: var(--red); }
+.unclear .gauge i { background: var(--amber); }

@@ -10,6 +10,9 @@ from PIL import Image, ImageOps
 from .config import EngineConfig
 from .schemas import FaceDetectionReport, QualityReport
 
+FACE_SEARCH_SIDE = 1280
+MAX_WORKING_PIXELS = 24_000_000
+
 
 def prepare_working_copy(original_img: Image.Image) -> Tuple[Image.Image, bool]:
     """Applies EXIF orientation transpose ONLY to an in-memory RGB working copy."""
@@ -22,7 +25,11 @@ def prepare_working_copy(original_img: Image.Image) -> Tuple[Image.Image, bool]:
         rgba = transposed.convert("RGBA")
         transposed = Image.alpha_composite(Image.new("RGBA", rgba.size, "white"), rgba)
     corrected = (orientation != 1) or (transposed.size != orig_size)
-    return transposed.convert("RGB"), corrected
+    working = transposed.convert("RGB")
+    if working.width * working.height > MAX_WORKING_PIXELS:       # saves memory; the original stays as it is
+        scale = (MAX_WORKING_PIXELS / (working.width * working.height)) ** 0.5
+        working = working.resize((int(working.width * scale), int(working.height * scale)), Image.Resampling.LANCZOS)
+    return working, corrected
 
 
 def _detect_faces_yunet(rgb_np: np.ndarray, onnx_path: Path) -> List[Tuple[int, int, int, int]]:
@@ -64,93 +71,48 @@ def _detect_faces_haar(rgb_np: np.ndarray) -> List[Tuple[int, int, int, int]]:
 
 def find_faces(working_rgb: Image.Image, config: EngineConfig) -> Tuple[List[Tuple[int, int, int, int]], str]:
     """Every face found, largest first, with the detector's name."""
-    rgb_np = np.array(working_rgb)
+    small = working_rgb.copy()
+    small.thumbnail((FACE_SEARCH_SIDE, FACE_SEARCH_SIDE))     # faster, and YuNet is steadier on moderate sizes
+    scale = working_rgb.width / small.width
+    rgb_np = np.array(small)
     yunet_path = Path(config.yunet_onnx_path) if config.yunet_onnx_path else None
     if yunet_path and yunet_path.exists():
         boxes, name = _detect_faces_yunet(rgb_np, yunet_path), "opencv_yunet"
     else:
         boxes, name = _detect_faces_haar(rgb_np), "opencv_haar_offline"
+    boxes = [tuple(round(v * scale) for v in box) for box in boxes]
     return sorted(boxes, key=lambda b: b[2] * b[3], reverse=True), name
 
 
 def crop_face(working_rgb: Image.Image, box: Tuple[int, int, int, int]) -> Image.Image:
-    """The face with a 15% margin on each side."""
+    """A square around the face with a 30% margin, so the face keeps its shape when the model resizes it."""
     x, y, bw, bh = box
-    pad_x, pad_y = int(bw * 0.15), int(bh * 0.15)
-    return working_rgb.crop((max(0, x - pad_x), max(0, y - pad_y),
-                             min(working_rgb.width, x + bw + pad_x), min(working_rgb.height, y + bh + pad_y)))
+    half, cx, cy = max(bw, bh) * 0.80, x + bw / 2, y + bh / 2
+    return working_rgb.crop((max(0, round(cx - half)), max(0, round(cy - half)),
+                             min(working_rgb.width, round(cx + half)), min(working_rgb.height, round(cy + half))))
 
 
-def detect_face(
-    working_rgb: Image.Image,
-    config: EngineConfig,
-) -> Tuple[FaceDetectionReport, Optional[Image.Image]]:
-    """
-    Detects faces on the working copy.
-    CRITICAL: Never returns a center crop when no suitable face is found.
-    """
-    total_area = float(working_rgb.width * working_rgb.height)
-    boxes, detector_name = find_faces(working_rgb, config)
-
+def detect_face(working_rgb: Image.Image, config: EngineConfig) -> Tuple[FaceDetectionReport, List[Image.Image]]:
+    """Every suitable face, largest first. Never substitutes a centre crop when there is none."""
+    boxes, detector = find_faces(working_rgb, config)
+    usable = [b for b in boxes if min(b[2:]) >= config.min_face_size_px]
+    checked = usable[: config.max_faces]
     if not boxes:
-        return (
-            FaceDetectionReport(
-                detector_used=detector_name,
-                face_detected=False,
-                suitable_face_detected=False,
-                face_count=0,
-                selected_bbox=None,
-                face_area_ratio=None,
-                multiple_faces=False,
-                note="No face detected. Face-based checks skipped; no center crop substituted.",
-            ),
-            None,
-        )
-
-    x, y, bw, bh = boxes[0]
-    area_ratio = round((bw * bh) / total_area, 4)
-    multiple = len(boxes) > 1
-
-    if bw < config.min_face_size_px or bh < config.min_face_size_px:
-        return (
-            FaceDetectionReport(
-                detector_used=detector_name,
-                face_detected=True,
-                suitable_face_detected=False,
-                face_count=len(boxes),
-                selected_bbox=[x, y, bw, bh],
-                face_area_ratio=area_ratio,
-                multiple_faces=multiple,
-                note=(
-                    f"Detected face ({bw}x{bh}px) is smaller than the minimum "
-                    f"{config.min_face_size_px}px needed for reliable face-region analysis."
-                ),
-            ),
-            None,
-        )
-
-    face_crop = crop_face(working_rgb, boxes[0])
-
-    note = f"Selected largest face ({bw}x{bh}px)."
-    if multiple:
-        note = (
-            f"Multiple faces detected ({len(boxes)}). Analysing largest face ({bw}x{bh}px); "
-            "secondary faces were not individually cropped."
-        )
-
-    return (
-        FaceDetectionReport(
-            detector_used=detector_name,
-            face_detected=True,
-            suitable_face_detected=True,
-            face_count=len(boxes),
-            selected_bbox=[x, y, bw, bh],
-            face_area_ratio=area_ratio,
-            multiple_faces=multiple,
-            note=note,
-        ),
-        face_crop,
-    )
+        note = "No face detected. The face check was skipped; no center crop substituted."
+    elif not usable:
+        note = (f"Detected face ({boxes[0][2]}x{boxes[0][3]}px) is smaller than the minimum "
+                f"{config.min_face_size_px}px needed for the face check.")
+    else:
+        note = f"{len(boxes)} face(s) found, {len(checked)} checked."
+        if len(boxes) > len(checked):
+            note += f" Not checked, too small or too many: {len(boxes) - len(checked)}."
+    first = (checked or boxes or [None])[0]
+    report = FaceDetectionReport(
+        detector_used=detector, face_detected=bool(boxes), suitable_face_detected=bool(usable), face_count=len(boxes),
+        selected_bbox=list(first) if first else None,
+        face_area_ratio=round(first[2] * first[3] / float(working_rgb.width * working_rgb.height), 4) if first else None,
+        multiple_faces=len(boxes) > 1, note=note, checked_boxes=[list(b) for b in checked])
+    return report, [crop_face(working_rgb, b) for b in checked]
 
 
 def assess_image_quality(
@@ -159,7 +121,7 @@ def assess_image_quality(
     orientation_corrected: bool,
     file_size_bytes: int,
     config: EngineConfig,
-) -> Tuple[QualityReport, Optional[Image.Image]]:
+) -> Tuple[QualityReport, List[Image.Image]]:
     rgb_np = np.array(working_rgb)
     h, w = rgb_np.shape[:2]
     gray = cv2.cvtColor(rgb_np, cv2.COLOR_RGB2GRAY)
@@ -168,7 +130,7 @@ def assess_image_quality(
     blur_var = float(cv2.Laplacian(gray, cv2.CV_64F).var())
     brightness = float(hsv[:, :, 2].mean())
     contrast = float(gray.std())
-    bpp = (file_size_bytes * 8.0) / float(w * h)
+    bpp = (file_size_bytes * 8.0) / float(original_img.width * original_img.height)
 
     # Check JPEG quantization tables if JPEG
     quant_indicator: Optional[str] = None
@@ -183,7 +145,7 @@ def assess_image_quality(
         else:
             quant_indicator = f"light_jpeg_compression (mean_q={avg_q:.1f})"
 
-    face_report, face_crop = detect_face(working_rgb, config)
+    face_report, face_crops = detect_face(working_rgb, config)
 
     limitations: List[str] = []
     if blur_var < config.blur_laplacian_low:
@@ -194,29 +156,30 @@ def assess_image_quality(
         limitations.append(f"Overexposed image (mean brightness={brightness:.1f}/255).")
     if contrast < config.contrast_low:
         limitations.append(f"Very low contrast (std={contrast:.1f}).")
-    heavily_compressed = bpp < config.recompression_bpp_low or bool(
-        quant_indicator and quant_indicator.startswith("heavy_")
-    )
+    # The JPEG tables say how hard the file was compressed. Bits per pixel also depends on the scene (a plain wall needs
+    # few), so alone it is only a note.
+    heavily_compressed = bool(quant_indicator and quant_indicator.startswith("heavy_"))
     if heavily_compressed:
         limitations.insert(
             0,
-            f"Heavy recompression suspected (bpp={bpp:.2f}, {quant_indicator or 'non-JPEG'}); "
-            "compression artifacts can distort AI and ELA signals.",
+            f"Heavy recompression suspected (bpp={bpp:.2f}, {quant_indicator}); "
+            "compression artifacts can distort every check.",
         )
+    elif bpp < config.recompression_bpp_low:
+        limitations.append(f"Few bits per pixel ({bpp:.2f}). The photo may have been forwarded or resaved.")
     if not face_report.suitable_face_detected:
         limitations.append(face_report.note)
     elif face_report.multiple_faces:
         limitations.append(face_report.note)
 
-    # Suitability gate (M07 & M10)
+    # Too poor to judge at all
     severe_quality_issue = (
         blur_var < (config.blur_laplacian_low * 0.5)
         or brightness < (config.brightness_low * 0.7)
         or contrast < (config.contrast_low * 0.6)
     )
-    face_ok = face_report.suitable_face_detected or (not config.require_face_for_decisive)
-    compression_ok = not (heavily_compressed and config.heavy_compression_inconclusive)
-    suitable_for_decisive = (not severe_quality_issue) and face_ok and compression_ok
+    # A missing face limits the face check only. It no longer blocks the other checks.
+    suitable_for_decisive = not severe_quality_issue and not (heavily_compressed and config.heavy_compression_inconclusive)
 
     report = QualityReport(
         width=w,
@@ -228,7 +191,8 @@ def assess_image_quality(
         bits_per_pixel=round(bpp, 3),
         jpeg_quant_indicator=quant_indicator,
         suitable_for_decisive=suitable_for_decisive,
+        heavily_compressed=heavily_compressed,
         limitations=limitations,
         face=face_report,
     )
-    return report, face_crop
+    return report, face_crops

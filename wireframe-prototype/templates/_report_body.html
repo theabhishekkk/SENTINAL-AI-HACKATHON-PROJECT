@@ -1,5 +1,5 @@
 <p class="paper-title">Sentinel Vision  ·  Case report  ·  {{ case.id }}</p>
-<p class="paper-note">{{ 'Prototype report. The screening settings are not yet tested on labelled images.' if simulated is defined and not simulated else 'Prototype report with sample screening results. Not evidence.' }}</p>
+<p class="paper-note">{{ 'Prototype report. The cutoffs come from a small practice set. They are not a measured accuracy.' if simulated is defined and not simulated else 'Prototype report with sample screening results. Not evidence.' }}</p>
 <h3>1. Case details</h3>
 <p>{{ case.id }}  ·  {{ case.title }}{% if case.description %}<br>{{ case.description }}{% endif %}<br>
   Created {{ case.created_at|when }}  ·  Status {{ case.status }}{% if case.parent %}  ·  Child of {{ case.parent }}{% endif %}</p>
@@ -9,11 +9,11 @@
   {% for e in case.evidence %}<tr><td>{{ e.id|evid(case=e.case_id) }}</td><td>{{ e.name }}</td><td class="mono">{{ e.sha256 }}</td></tr>{% endfor %}
 </tbody></table>
 <h3>3. Findings and the decision on each image</h3>
-<table><thead><tr><th>Evidence ID</th><th>Outcome</th><th>{{ 'Models' if thresholds is defined else 'Combined score' }}</th><th>ELA / noise</th><th>Investigator decision</th></tr></thead><tbody>
+<table><thead><tr><th>Evidence ID</th><th>Outcome</th><th>{{ 'Checks' if thresholds is defined else 'Combined score' }}</th>{% if thresholds is not defined %}<th>ELA / noise</th>{% endif %}<th>Investigator decision</th></tr></thead><tbody>
   {% set referred = case.closed and case.final_decision == 'Refer for examination' %}
   {% for e in case.evidence %}<tr><td>{{ e.id|evid(case=e.case_id) }}</td>
-    <td>{{ e.result.outcome if e.result else ('Screening failed: ' ~ (e.failure or 'no outcome')) if e.status == 'failed' else 'Not analysed' }}</td><td>{% if thresholds is defined %}{{ ('Agree' if e.result.agree else 'Disagree') if e.result else '—' }}{% else %}{{ (e.result.combined ~ ' / 100') if e.result else '—' }}{% endif %}</td>
-    <td>{{ (e.result.ela ~ ' / ' ~ e.result.noise) if e.result else '—' }}</td><td>{{ e.decision.value if e.decision else ('Not reviewed before referral' if referred else 'Pending') }}</td></tr>{% endfor %}
+    <td>{{ e.result.outcome if e.result else ('Screening failed: ' ~ (e.failure or 'no outcome')) if e.status == 'failed' else 'Not analysed' }}</td><td>{% if thresholds is defined %}{% if e.result and e.result.checks %}{% for c in e.result.checks %}{{ c.name }}: {{ c.finding_text|lower }}{{ '; ' if not loop.last }}{% endfor %}{% else %}{{ ('Models agree' if e.result.agree else 'Models disagree') if e.result else '—' }}{% endif %}{% else %}{{ (e.result.combined ~ ' / 100') if e.result else '—' }}{% endif %}</td>
+    {% if thresholds is not defined %}<td>{{ (e.result.ela ~ ' / ' ~ e.result.noise) if e.result else '—' }}</td>{% endif %}<td>{{ e.decision.value if e.decision else ('Not reviewed before referral' if referred else 'Pending') }}</td></tr>{% endfor %}
 </tbody></table>
 {% if thresholds is not defined %}<p class="small">Models: {% for n, r, w in models %}{{ n }} ({{ r }}){{ ', ' if not loop.last }}{% endfor %}.</p>{% endif %}
 <h3>4. Metadata</h3>

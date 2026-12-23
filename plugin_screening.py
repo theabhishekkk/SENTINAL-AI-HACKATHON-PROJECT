@@ -9,8 +9,6 @@ import logging
 from screening import InvalidImage, diagnostics, png_bytes, read_evidence
 
 ARTIFACTS = {"original": "original", "ela": "ela", "noise": "blur_residual", "fft": "fft"}
-VOTES = {"flag": "Signal", "clear": "Low signal", "uncertain": "Uncertain"}
-VIEW_NAMES = {"full": "Full", "face": "Face", "mirror": "Mirrored"}
 
 
 class PluginEngine:
@@ -38,14 +36,16 @@ class PluginEngine:
 
 def model_row(prediction, engine):
     row = {"model": prediction.model_version, "revision": engine.spec(prediction.plugin_id).revision,
-           "weight": prediction.weight, "score": None, "seconds": round(prediction.latency_ms / 1000, 4)}
+           "score": None, "seconds": round(prediction.latency_ms / 1000, 4)}
     if prediction.status == "ok":
+        rule = engine.engine.config.rules[prediction.task]
         row.update(
-            score=prediction.views["weighted"], device=engine.device(prediction.plugin_id),
-            views={label: prediction.views[name] for name, label in VIEW_NAMES.items()
-                   if prediction.views.get(name) is not None},
-            vote=VOTES[prediction.vote],
+            score=prediction.score, device=engine.device(prediction.plugin_id),
+            views={"Face" if prediction.task == "face" else "Full": prediction.score},
+            vote="Signal" if prediction.score >= rule.flag_at else "Low signal" if prediction.score < rule.clear_below else "Uncertain",
         )
+    elif prediction.status == "not_applicable":
+        row["status"] = "Not checked: no suitable face."
     else:
         logging.getLogger(__name__).warning("Model unavailable: %s (%s)", prediction.plugin_id, prediction.error)
         row["status"] = "Unavailable. Check local model files and dependencies."
@@ -78,12 +78,12 @@ def screen_with_plugin(raw, engine):
     evidence.update(
         working_dimensions=[result.quality.width, result.quality.height],
         face_status=None if face.suitable_face_detected else face.note,
-        diagnostics=report["diagnostics"], quality=report["quality"], agreement=report["agreement"],
+        diagnostics=report["diagnostics"], quality=report["quality"], checks=report["checks"],
         models=[model_row(prediction, engine) for prediction in result.models],
         # A technical failure has no outcome. The workbench reports missing signals as Inconclusive.
         outcome=result.outcome or "Inconclusive", reason=result.primary_reason,
         uncertainty_notes=result.uncertainty_notes,
-        score=None if result.screening_score is None else round(result.screening_score / 100, 6),
+        score=result.screening_score,
         engine_status=result.status, engine_config=result.config_snapshot,
         elapsed_seconds=round(perf_counter() - start, 4),
     )

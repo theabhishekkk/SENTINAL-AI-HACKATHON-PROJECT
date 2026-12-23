@@ -24,10 +24,10 @@ def picture(size=(320, 320)):
     return output.getvalue()
 
 
-def plugin_engine(scores=(0.85, 0.85, 0.85), fail=False):
-    config = EngineConfig(require_face_for_decisive=False)
-    plugins = [MockDetectorPlugin(PluginSpec(f"mock_{i}", f"mock/model-{i}", weight), config, score, fail)
-               for i, (score, weight) in enumerate(zip(scores, (0.4, 0.35, 0.25)))]
+def plugin_engine(scores=(0.95, 0.95, 0.95), fail=False):
+    config = EngineConfig()
+    plugins = [MockDetectorPlugin(PluginSpec(f"mock_{i}", f"mock/model-{i}", task=task), config, score, fail)
+               for i, (score, task) in enumerate(zip(scores, ("origin", "origin", "face")))]
     return PluginEngine(SentinelEngine(config, custom_plugins=plugins))
 
 
@@ -60,7 +60,7 @@ def test_plugin_scan_review_and_export(tmp_path):
     report = client.get(f"{response.location}/report").json
     assert report["sha256"] == sha256(raw).hexdigest()
     assert report["review"]["decision"] == "Refer to Lab"
-    assert [model["vote"] for model in report["models"]] == ["Signal"] * 3
+    assert [model.get("vote") for model in report["models"]] == ["Signal", "Signal", None]      # no face to check
     assert "artifacts" not in report["diagnostics"]
 
 

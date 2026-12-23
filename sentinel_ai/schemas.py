@@ -6,7 +6,7 @@ from typing import Any, Dict, List, Literal, Optional
 RunStatus = Literal["COMPLETED", "REJECTED_INPUT", "TECHNICAL_FAILURE"]
 ScreeningOutcome = Optional[Literal["No Strong Signal", "Inconclusive", "Flag for Review"]]
 ExifStatus = Literal["PRESENT", "MISSING", "UNREADABLE"]
-PluginStatus = Literal["ok", "unavailable", "invalid_labels", "error"]
+PluginStatus = Literal["ok", "not_applicable", "unavailable", "invalid_labels", "error"]
 
 
 @dataclass
@@ -40,6 +40,7 @@ class FaceDetectionReport:
     face_area_ratio: Optional[float] = None
     multiple_faces: bool = False
     note: str = ""
+    checked_boxes: List[List[int]] = field(default_factory=list)
 
 
 @dataclass
@@ -53,6 +54,7 @@ class QualityReport:
     bits_per_pixel: float
     jpeg_quant_indicator: Optional[str]
     suitable_for_decisive: bool
+    heavily_compressed: bool = False
     limitations: List[str] = field(default_factory=list)
     face: Optional[FaceDetectionReport] = None
 
@@ -62,13 +64,29 @@ class ModelPrediction:
     plugin_id: str
     model_version: str
     required: bool
-    weight: float
+    task: str
     status: PluginStatus
-    views: Dict[str, Optional[float]] = field(default_factory=dict)  # full, mirror, face, weighted
+    score: Optional[float] = None       # 0 to 1 on this model's own scale. Not a probability
+    face_scores: List[float] = field(default_factory=list)   # Face check only, largest face first
     class_probabilities: Optional[Dict[str, float]] = None
-    vote: Optional[Literal["flag", "clear", "uncertain"]] = None
     latency_ms: float = 0.0
     error: Optional[str] = None
+
+
+@dataclass
+class CheckResult:
+    """The answer to one question. Checks are reported side by side and never averaged."""
+    task: str
+    name: str
+    question: str
+    finding: Literal["signal", "low", "unclear", "not_checked", "failed"]
+    score: Optional[float]
+    flag_at: float
+    clear_below: float
+    detail: str
+    limitation: str
+    models: List[str] = field(default_factory=list)
+    face_scores: List[float] = field(default_factory=list)
 
 
 @dataclass
@@ -85,24 +103,15 @@ class DiagnosticsReport:
 
 
 @dataclass
-class AgreementReport:
-    status: Literal["agree", "disagree", "unavailable"]
-    spread: Optional[float]
-    threshold: float
-    models_used: int
-
-
-@dataclass
 class DecisionResult:
     status: RunStatus
     retryable: bool
     outcome: ScreeningOutcome
-    screening_score: Optional[float]  # 0.0-100.0 labelled screening score (NOT probability/confidence %)
-    ai_ensemble_score: Optional[float]  # 0.0-1.0
-    diagnostic_contribution_used: bool
     primary_reason: str
+    deciding_check: Optional[str] = None
+    screening_score: Optional[float] = None     # The deciding check's own value, 0 to 1
     uncertainty_notes: List[str] = field(default_factory=list)
-    agreement: Optional[AgreementReport] = None
+    checks: List[CheckResult] = field(default_factory=list)
 
 
 @dataclass
@@ -120,7 +129,8 @@ class AnalysisResult:
     exif: Optional[ExifReport] = None
     quality: Optional[QualityReport] = None
     models: List[ModelPrediction] = field(default_factory=list)
-    agreement: Optional[AgreementReport] = None
+    checks: List[CheckResult] = field(default_factory=list)
+    deciding_check: Optional[str] = None
     diagnostics: Optional[DiagnosticsReport] = None
 
     def to_dict(self) -> Dict[str, Any]:

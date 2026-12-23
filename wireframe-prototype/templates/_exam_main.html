@@ -18,12 +18,12 @@
 
 {% if x.faces %}
 <section class="panel pad" id="faces">
-  <h2>Other faces in this photo</h2>
+  <h2>{{ 'Faces checked' if r and r.checks else 'Other faces in this photo' }}</h2>
   <div class="face-row">
-    {% for f in x.faces %}<figure>{% if r and r.plots['face_' ~ f.face] %}<img class="tile" src="{{ r.plots['face_' ~ f.face] }}" alt="Face {{ f.face }}">{% endif %}
+    {% for f in x.faces %}<figure>{% set pic = r.plots['face' if f.face == 1 else 'face_' ~ f.face] if r else none %}{% if pic %}<img class="tile" src="{{ pic }}" alt="Face {{ f.face }}">{% endif %}
       <figcaption>Face {{ f.face }}  ·  {{ f.vote }}{% if f.value is not none %}  ·  {{ '%.2f'|format(f.value) }}{% endif %}</figcaption></figure>{% endfor %}
   </div>
-  <p class="muted small">Each face was checked on its own. These values are not part of the main result, but a signal here makes a “No Strong Signal” photo Inconclusive.</p>
+  <p class="muted small">{% if r and r.checks %}Every face was checked for a swap on its own, largest first. The highest value counts.{% else %}Each face was checked on its own. These values are not part of the main result, but a signal here makes a “No Strong Signal” photo Inconclusive.{% endif %}</p>
 </section>
 {% endif %}
 
@@ -41,6 +41,14 @@
   {% endif %}
   <p class="muted small">These checks never change the screening outcome. “Nothing found” proves nothing: apps often remove this information.</p>
 </section>
+
+{% if x.same_file %}
+<section class="panel pad" id="same-file">
+  <h2>The same file is in another case</h2>
+  <ul class="plain">{% for s in x.same_file %}<li><a href="{{ url_for('w08', cid=s.case_id, e=s.id) }}">{{ s.label }}</a>  ·  {{ s.name }}  ·  {{ s.outcome or 'no result' }}{% if s.decision %}  ·  decision: {{ s.decision }}{% endif %}</li>{% endfor %}</ul>
+  <p class="muted small">The SHA-256 is identical, so it is byte for byte the same file. Nothing is copied between cases.</p>
+</section>
+{% endif %}
 
 {% if x.copies %}
 <section class="panel pad" id="copies">

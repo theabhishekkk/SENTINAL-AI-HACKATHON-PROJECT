@@ -2,20 +2,15 @@ from __future__ import annotations
 
 from typing import Dict, List, Optional, Tuple
 
-import torch
 from PIL import Image
-from transformers import AutoImageProcessor, AutoModelForImageClassification
 
 from ..config import EngineConfig, PluginSpec
 from .base import BaseDetectorPlugin, LabelMappingError, validate_id2label
 
 
 def resolve_torch_device(device_pref: str) -> str:
-    if device_pref == "cuda":
-        return "cuda" if torch.cuda.is_available() else "cpu"
-    if device_pref == "cpu":
-        return "cpu"
-    return "cuda" if torch.cuda.is_available() else "cpu"
+    import torch
+    return "cuda" if device_pref != "cpu" and torch.cuda.is_available() else "cpu"
 
 
 class HuggingFaceDetectorPlugin(BaseDetectorPlugin):
@@ -28,7 +23,7 @@ class HuggingFaceDetectorPlugin(BaseDetectorPlugin):
 
     def __init__(self, spec: PluginSpec, config: EngineConfig):
         super().__init__(spec, config)
-        self.device = resolve_torch_device(config.device)
+        self.device = "cpu"
         self.processor = None
         self.model = None
         self.id2label: Dict[int, str] = {}
@@ -37,12 +32,14 @@ class HuggingFaceDetectorPlugin(BaseDetectorPlugin):
         self.is_single_logit: bool = False
 
     def load(self) -> None:
+        from transformers import AutoImageProcessor, AutoModelForImageClassification
         cache_dir = self.config.resolved_cache_dir()
         kwargs = {
             "cache_dir": str(cache_dir) if cache_dir else None,
             "local_files_only": self.config.local_files_only,
             "revision": self.spec.revision or "main",
         }
+        self.device = resolve_torch_device(self.config.device)
         self.processor = AutoImageProcessor.from_pretrained(self.spec.hf_model_id, **kwargs)
         self.model = AutoModelForImageClassification.from_pretrained(self.spec.hf_model_id, **kwargs)
         self.model.to(self.device)
@@ -60,8 +57,12 @@ class HuggingFaceDetectorPlugin(BaseDetectorPlugin):
 
         self._loaded = True
 
-    @torch.inference_mode()
     def score_single_image(self, img: Image.Image) -> Tuple[float, Dict[str, float]]:
+        import torch
+        with torch.inference_mode():
+            return self._score(img, torch)
+
+    def _score(self, img: Image.Image, torch) -> Tuple[float, Dict[str, float]]:
         if self.processor is None or self.model is None:
             raise RuntimeError("Plugin invoked before load().")
 
@@ -69,8 +70,7 @@ class HuggingFaceDetectorPlugin(BaseDetectorPlugin):
         inputs = {k: v.to(self.device) for k, v in inputs.items()}
         logits = self.model(**inputs).logits.float()
 
-        temp = max(float(self.config.temperature), 1e-4)
-        scaled = logits / temp
+        scaled = logits
 
         if self.is_single_logit or scaled.shape[-1] == 1:
             fake_prob = float(torch.sigmoid(scaled.squeeze()).item())

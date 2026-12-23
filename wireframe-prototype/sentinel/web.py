@@ -72,6 +72,7 @@ def create_app(data_dir, engine=None, start_worker=True):
             plots = be.plot_names(e["id"])
             result = {
                 "outcome": o["outcome"], "why": o["reason"], "strength": o["strength"],
+                "checks": (obs or {}).get("details", {}).get("checks"),
                 "combined": round(o["combined"] * 100) if o["combined"] is not None else "—", "value": o["combined"],
                 "quality": (obs or {}).get("details", {}).get("quality"),
                 "scan_time": round(obs["elapsed_seconds"], 1) if obs else "—",
@@ -83,9 +84,9 @@ def create_app(data_dir, engine=None, start_worker=True):
                 "spread": agreement["spread"] if agreement else None,
                 "plots": {n: url_for("evidence_plot", eid=e["id"], name=n) for n in plots},
                 "models": [{"name": m["name"], "repo": m["model"], "weighted": m["score"], "vote": m["vote"],
-                            "revision": m.get("revision"),
-                            "views": {"full": m["views"].get("Full"), "face": m["views"].get("Face"),
-                                      "mirror": m["views"].get("Mirrored")}} for m in models],
+                            "revision": m.get("revision"), "check": m.get("check"),
+                            "views": {short: m.get("views", {}).get(long) for short, long in     # saved by version 0.1
+                                      (("full", "Full"), ("face", "Face"), ("mirror", "Mirrored"))}} for m in models],
                 "limitations": [l["text"] for l in (obs or {}).get("limitations", [])],
             }
         return {"id": e["id"], "case_id": e["case_id"], "name": e["original_name"], "size": e["size_bytes"],
@@ -465,7 +466,7 @@ def create_app(data_dir, engine=None, start_worker=True):
         t = be.self_test_state()            # BU-12: the last self-test, passed or which part failed, and when
         self_test = ("Last self-test: " + ("passed" if t["ok"] else f"failed ({t['failed']})") + "  ·  "
                      + when(t["at"]) + "  (" + ("simulated by the stub engine; no models to test" if t.get("simulated")
-                     else "a test image through all three models and the face detector") + ")")
+                     else "a test image through every model and the face detector") + ")")
         return render_template("settings.html", screen="Settings", models=models, case=None, device=device, about=about,
                                models_loaded=loaded, model_status=status, demo=False, model_states=eng.model_states(),
                                self_test=self_test)
