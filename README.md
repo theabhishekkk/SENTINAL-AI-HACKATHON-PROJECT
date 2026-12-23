@@ -33,6 +33,8 @@ cd wireframe-prototype
 ..\.venv\Scripts\python.exe run_local.py
 ```
 
+Or double-click `start-app.bat`, which starts the app and opens the browser when it is ready.
+
 Open http://127.0.0.1:8765. On macOS or Linux, use `.venv/bin/python` instead.
 
 To try the screens without the models, set `SENTINEL_ENGINE=stub`. Its results are simulated.
