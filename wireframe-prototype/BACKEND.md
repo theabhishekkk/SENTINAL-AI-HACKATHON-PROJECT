@@ -21,7 +21,7 @@ Data goes to `./data` (or `SENTINEL_DATA`): `sentinel.sqlite3`, originals in `ev
 copies in `working/`, unconfirmed uploads in `staging/`. Tests: `python3 tests/test_backend.py`.
 
 The screens are the same templates as the old demo (`templates/`, `static/`); `sentinel/web.py` feeds them real
-data. Since 22 Dec 2026 this backend is also what https://sentinel.sarbananda.tech serves, from an AWS server in
+data. From 22 Dec 2026 this backend was also served at https://sentinel.sarbananda.tech (offline when checked on 24 Dec), from an AWS server in
 Mumbai (container from `Dockerfile`, managed with `backend_server.py`; see WIREFRAME-SYNC.md, "Live site"). Sample
 images only online. The old Lambda demo (`app.py`) stays as a fallback.
 
